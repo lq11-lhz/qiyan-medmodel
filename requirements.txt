@@ -1,0 +1,14 @@
+streamlit
+pandas
+numpy
+openpyxl
+scikit-learn
+scipy
+xgboost
+lightgbm
+matplotlib
+plotly
+joblib
+python-docx
+xlsxwriter
+kaleido

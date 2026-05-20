@@ -1,0 +1,71 @@
+# Python
+__pycache__/
+*.py[cod]
+*.pyo
+*.pyd
+.Python
+.venv/
+venv/
+env/
+ENV/
+*.egg-info/
+.pytest_cache/
+.mypy_cache/
+.ruff_cache/
+
+# Streamlit secrets
+.streamlit/secrets.toml
+
+# Environment variables
+.env
+.env.*
+
+# Data files - avoid uploading medical/private data
+*.xlsx
+*.xls
+*.csv
+*.tsv
+*.sav
+*.dta
+
+# Test data and generated reports
+test/5.18/
+data/
+datasets/
+uploads/
+outputs/
+reports/
+results/
+exports/
+
+# Model artifacts
+*.pkl
+*.pickle
+*.joblib
+*.onnx
+
+# Logs
+*.log
+logs/
+
+# OS / IDE
+.DS_Store
+Thumbs.db
+.vscode/
+.idea/
+
+# Temporary
+tmp/
+temp/
+.cache/
+
+# Local tests / generated test artifacts - do not upload
+test/
+tests/
+test_*/
+test_outputs/
+test*.*
+*_test_*
+*test_report*
+*metrics_*.csv
+*feature_importance*.csv
