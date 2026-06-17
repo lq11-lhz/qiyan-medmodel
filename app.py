@@ -1,7 +1,11 @@
 import os
 import time
+import base64
+import json
 from io import BytesIO
+from pathlib import Path
 
+import joblib
 import matplotlib.pyplot as plt
 import numpy as np
 import pandas as pd
@@ -17,6 +21,7 @@ from sklearn.preprocessing import StandardScaler
 
 from src.data_loader import (
     get_common_columns,
+    get_excel_sheet_names,
     get_unique_columns_by_file,
     load_uploaded_file,
     merge_tables_by_common_columns,
@@ -91,14 +96,26 @@ from src.standard_modeling import (
     get_model_pool as get_standard_model_pool,
 )
 from src.visualization import plot_confusion_matrix, plot_feature_importance, plot_model_comparison, plot_probability_distribution, plot_topk_trend
+from src.chart_style import BASELINE_COLOR, color_for_metric, color_for_model, color_for_trace, configure_matplotlib_chinese_font
+from src import platform_services as platform
+from services import model_service
+from services import job_service, storage_service
+from cloud_app import jobs as cloud_jobs
 
 
 APP_NAME = "启研智模"
 APP_ENGLISH_NAME = "QiYan MedModel"
-APP_SUBTITLE = "启研 AI Lab 医学科研数据建模平台"
+APP_SUBTITLE = "医学数据智能建模与验证平台"
 FULL_APP_NAME = f"{APP_NAME}｜{APP_ENGLISH_NAME}"
-APP_DESCRIPTION = "面向临床科研与医学数据分析，支持候选特征构建、多模型比较、交叉验证、特征筛选、外部验证与报告导出。"
+APP_DESCRIPTION = "面向临床数据、组学数据与科研 Excel 的机器学习建模工具。"
 EXPORT_PREFIX = "QiYan_MedModel"
+BASE_DIR = Path(__file__).resolve().parents[0]
+BRAND_DIR = BASE_DIR / "assets" / "brand"
+LOGIN_ASSET_DIR = BASE_DIR / "assets" / "login"
+MASCOT_PATH = BRAND_DIR / "qiyan_mascot_cat.png"
+MASCOT_LOGO_PATH = BRAND_DIR / "qiyan_mascot_cat_logo.png"
+LOGIN_BG_PATH = LOGIN_ASSET_DIR / "qiyan_login_bg_soft.png"
+REPORT_TITLE = "启研智模｜QiYan MedModel 医学数据智能建模分析报告"
 
 STEPS = [
     {"id": "task", "title": "研究任务", "short": "任务", "optional": False, "desc": "选择本次分析目标，系统会收起不相关步骤。"},
@@ -181,6 +198,61 @@ plt.rcParams.update({
 st.set_page_config(page_title=FULL_APP_NAME, layout="wide")
 
 
+@st.cache_data(show_spinner=False)
+def image_data_uri(path_str):
+    path = Path(path_str)
+    if not path.exists() and path.name == MASCOT_LOGO_PATH.name:
+        path = MASCOT_PATH
+    path = Path(path)
+    if not path.exists() or not path.is_file():
+        return None
+    try:
+        encoded = base64.b64encode(path.read_bytes()).decode("ascii")
+    except OSError:
+        return None
+    suffix = path.suffix.lower().lstrip(".") or "png"
+    mime = "jpeg" if suffix in {"jpg", "jpeg"} else suffix
+    return f"data:image/{mime};base64,{encoded}"
+
+
+def mascot_img_html(class_name="mascot-img", alt="QiYan MedModel mascot", path=None):
+    uri = image_data_uri(str(path or MASCOT_LOGO_PATH))
+    if not uri:
+        return '<div class="mascot-fallback">启研智模<br/>QiYan MedModel</div>'
+    return f'<img class="{class_name}" src="{uri}" alt="{alt}" />'
+
+
+AUTH_ICONS = {
+    "table": '<svg viewBox="0 0 24 24"><rect x="4" y="3.5" width="16" height="17" rx="2"/><path d="M8 8h8M8 12h8M8 16h8M12 8v8"/></svg>',
+    "model": '<svg viewBox="0 0 24 24"><path d="M12 2.8 20 7v10l-8 4.2L4 17V7z"/><path d="m4 7 8 4.3L20 7M12 11.3v9.9"/></svg>',
+    "verify": '<svg viewBox="0 0 24 24"><path d="M12 3 20 6v5.8c0 4.2-2.8 7.2-8 9.2-5.2-2-8-5-8-9.2V6z"/><path d="m9 12 2 2 4-4"/></svg>',
+    "report": '<svg viewBox="0 0 24 24"><rect x="5" y="3.2" width="14" height="17.6" rx="2"/><path d="M9 8h6M9 12h6M9 16h4"/></svg>',
+    "upload": '<svg viewBox="0 0 24 24"><path d="M12 16V4M7.5 8.5 12 4l4.5 4.5M4 16v4h16v-4"/></svg>',
+    "target": '<svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="8"/><circle cx="12" cy="12" r="4"/><path d="M12 1.8v4M12 18.2v4M1.8 12h4M18.2 12h4"/></svg>',
+    "flow": '<svg viewBox="0 0 24 24"><circle cx="12" cy="4" r="2.2"/><circle cx="6" cy="19" r="2.2"/><circle cx="18" cy="19" r="2.2"/><path d="M12 6.2v5M12 11.2 6 16.8M12 11.2l6 5.6"/></svg>',
+    "chart": '<svg viewBox="0 0 24 24"><path d="M4 20h17"/><path d="M7 18v-6h3v6M12 18V7h3v11M17 18V4h3v14"/></svg>',
+}
+
+
+def auth_icon_html(icon_name, class_name):
+    return f'<span class="{class_name}">{AUTH_ICONS[icon_name]}</span>'
+
+
+def render_auth_background_layer():
+    background_uri = image_data_uri(str(LOGIN_BG_PATH))
+    background_rule = ""
+    if background_uri:
+        background_rule = (
+            f'.auth-background-layer {{ background-image:url("{background_uri}") !important; '
+            'background-size:cover !important; background-position:center center !important; '
+            'background-repeat:no-repeat !important; }}'
+        )
+    st.markdown(
+        f'<style>{background_rule}</style><div class="auth-page-marker auth-background-layer" aria-hidden="true"></div>',
+        unsafe_allow_html=True,
+    )
+
+
 def get_configured_app_password():
     """Read the optional app password from Streamlit secrets first, then env."""
     try:
@@ -190,6 +262,94 @@ def get_configured_app_password():
     return secret_password or os.getenv("APP_PASSWORD")
 
 
+def render_auth_brand_panel():
+    highlights = [
+        ("table", "中文数据表兼容"),
+        ("model", "多模型训练与比较"),
+        ("verify", "外部验证分析"),
+        ("report", "结果与报告导出"),
+    ]
+    chips = "".join(
+        f'<div class="auth-feature-chip">{auth_icon_html(icon, "auth-feature-icon")}<span>{item}</span></div>'
+        for icon, item in highlights
+    )
+    guide_steps = [
+        ("upload", "上传研究数据", "支持 Excel / CSV 与中文 sheet"),
+        ("target", "选择目标变量", "确认结局列与分组标签"),
+        ("flow", "选择建模方式", "标准建模、比较或外部验证"),
+        ("chart", "查看分析结果", "关注 ROC、性能指标与特征重要性"),
+        ("report", "导出报告", "生成结果汇总与分析报告"),
+    ]
+    guide_items = "".join(
+        f'<div class="auth-guide-step"><div class="auth-guide-index">{idx:02d}</div>'
+        f'{auth_icon_html(icon, "auth-guide-step-icon")}'
+        f'<div><div class="auth-guide-step-title">{title}</div>'
+        f'<div class="auth-guide-step-copy">{copy}</div></div></div>'
+        for idx, (icon, title, copy) in enumerate(guide_steps, start=1)
+    )
+    st.markdown(
+        f"""
+<section class="auth-brand-panel auth-hero-left">
+  <div class="auth-brand-lockup">
+    <div class="auth-logo">{mascot_img_html("auth-logo-img", path=MASCOT_LOGO_PATH)}</div>
+    <div>
+      <div class="auth-name-cn">启研智模</div>
+      <div class="auth-name-en">QiYan MedModel</div>
+    </div>
+  </div>
+  <div class="auth-kicker">医学科研数据建模平台</div>
+  <h1 class="auth-title">面向医学科研场景的<br>数据建模与验证平台</h1>
+  <p class="auth-description">支持中文表格上传、特征筛选、多模型比较、外部验证与报告导出，帮助研究者更高效地完成医学数据分析流程。</p>
+  <div class="auth-feature-grid">{chips}</div>
+  <div class="auth-guide-module">
+    <div class="auth-guide-head">
+      <div class="auth-guide-icon">i</div>
+      <div>
+        <div class="auth-guide-title">首次使用与上手指引</div>
+        <div class="auth-guide-copy">建议先完成注册与邮箱/短信验证，再开始完整建模分析。</div>
+      </div>
+    </div>
+    <div class="auth-guide-steps">{guide_items}</div>
+  </div>
+</section>
+        """,
+        unsafe_allow_html=True,
+    )
+
+
+def render_auth_card_header(title="欢迎使用启研智模", description=None):
+    description = description or "请登录后进入平台。首次使用可先注册账号并完成邮箱或短信验证。"
+    st.markdown(
+        f"""
+<div class="auth-card-marker auth-hero-right-marker"></div>
+<header class="auth-card-header">
+  <div class="auth-card-brand">
+    <div class="auth-card-logo">{mascot_img_html("auth-card-logo-img", path=MASCOT_LOGO_PATH)}</div>
+    <div>
+      <div class="auth-card-overline">启研智模</div>
+      <div class="auth-card-brand-en">QiYan MedModel</div>
+    </div>
+  </div>
+  <div class="auth-card-title">{title}</div>
+  <div class="auth-card-copy">{description}</div>
+</header>
+        """,
+        unsafe_allow_html=True,
+    )
+
+
+def render_auth_card_footer(copy="首次使用请先注册，完成验证后即可使用建模、外部验证与报告导出功能。"):
+    st.markdown(
+        f"""
+<div class="auth-card-footer">
+  <div class="auth-shield-dot">i</div>
+  <div>{copy}</div>
+</div>
+        """,
+        unsafe_allow_html=True,
+    )
+
+
 def require_app_password():
     app_password = get_configured_app_password()
     if not app_password:
@@ -197,296 +357,920 @@ def require_app_password():
     if st.session_state.get("app_authenticated"):
         return
 
-    inject_css()
-    st.markdown(f"## {FULL_APP_NAME}")
-    st.info("请输入访问密码后继续。")
-    entered_password = st.text_input("访问密码", type="password")
-    if st.button("进入", type="primary") or entered_password:
-        if entered_password == app_password:
-            st.session_state["app_authenticated"] = True
-            st.rerun()
-        elif entered_password:
-            st.error("访问密码不正确。")
+    with st.container(key="auth_page_root"):
+        render_auth_background_layer()
+        brand_col, auth_col = st.columns([1.15, 0.85], gap="small")
+        with brand_col:
+            render_auth_brand_panel()
+        with auth_col:
+            with st.container(key="auth_card"):
+                render_auth_card_header("访问启研智模", "当前部署启用了平台访问保护。请输入访问密码后继续登录。")
+                entered_password = st.text_input("访问密码", type="password", key="app_access_password", placeholder="请输入访问密码")
+                if st.button("继续", type="primary", key="app_access_btn", use_container_width=True) or entered_password:
+                    if entered_password == app_password:
+                        st.session_state["app_authenticated"] = True
+                        st.rerun()
+                    elif entered_password:
+                        st.error("访问密码不正确。")
+                render_auth_card_footer("通过访问保护后，您可继续登录账号并使用医学数据建模功能。")
     st.stop()
+
+
+def set_authenticated_session(user):
+    st.session_state["authenticated_user"] = user
+    st.session_state["user_id"] = user["id"]
+    st.session_state["account_id"] = user.get("account_id")
+    st.session_state["username"] = user.get("username")
+    st.session_state["role"] = user.get("role")
+    st.session_state["is_authenticated"] = True
+
+
+def require_user_login():
+    user = st.session_state.get("authenticated_user")
+    if user:
+        return user
+    sms_available = platform.sms_enabled()
+    with st.container(key="auth_page_root"):
+        render_auth_background_layer()
+        brand_col, auth_col = st.columns([1.15, 0.85], gap="small")
+        with brand_col:
+            render_auth_brand_panel()
+        with auth_col:
+            with st.container(key="auth_card"):
+                render_auth_card_header(
+                    "欢迎使用启研智模",
+                    "登录或注册后进入平台。首次使用请先完成邮箱验证，系统会为你生成专属启研账号。",
+                )
+                login_tab, register_tab = st.tabs(["登录", "注册"])
+                with login_tab:
+                    login_modes = ["账号密码登录"] + (["手机验证码登录"] if sms_available else [])
+                    login_mode = login_modes[0]
+                    if sms_available:
+                        login_mode = st.radio("登录方式", login_modes, horizontal=True, key="auth_login_mode")
+                    if login_mode == "账号密码登录":
+                        login_name = st.text_input(
+                            "启研账号 / 邮箱",
+                            key="auth_login_name",
+                            placeholder="输入启研账号或邮箱",
+                        )
+                        password = st.text_input(
+                            "密码",
+                            type="password",
+                            key="auth_login_password",
+                            placeholder="输入登录密码",
+                        )
+                        if st.button("登录平台", type="primary", key="auth_login_btn", use_container_width=True):
+                            try:
+                                logged_in = platform.authenticate(login_name, password)
+                                set_authenticated_session(logged_in)
+                                st.success("登录成功。")
+                                st.rerun()
+                            except Exception as exc:
+                                st.error(str(exc))
+                    else:
+                        phone = st.text_input("手机号", key="phone_login_phone", placeholder="输入已注册并认证的手机号")
+                        send_col, code_col = st.columns([0.48, 0.52], gap="small")
+                        with send_col:
+                            if st.button("发送验证码", key="phone_login_send_code", use_container_width=True):
+                                try:
+                                    result = platform.send_phone_login_code(phone)
+                                    if result.get("development_code"):
+                                        st.info(f"开发环境验证码：{result['development_code']}（仅 APP_ENV=development 可见）")
+                                    else:
+                                        st.success("短信验证码已发送，请检查手机。")
+                                except Exception as exc:
+                                    st.error(str(exc))
+                        with code_col:
+                            code = st.text_input("验证码", key="phone_login_code", placeholder="输入短信验证码")
+                        if st.button("登录平台", type="primary", key="phone_login_btn", use_container_width=True):
+                            try:
+                                logged_in = platform.authenticate_phone_code(phone, code)
+                                set_authenticated_session(logged_in)
+                                st.success("登录成功。")
+                                st.rerun()
+                            except Exception as exc:
+                                st.error(str(exc))
+                with register_tab:
+                    pending_user = st.session_state.get("registration_pending_user")
+                    if not pending_user:
+                        st.markdown(
+                            '<div class="auth-step-title">创建启研智模账号</div>'
+                            '<div class="auth-step-copy">使用邮箱完成验证后，系统会为你生成专属启研账号。</div>',
+                            unsafe_allow_html=True,
+                        )
+                        register_options = ["邮箱注册"] + (["手机号注册"] if sms_available else [])
+                        register_method = register_options[0]
+                        if sms_available:
+                            register_method = st.radio("注册方式", register_options, horizontal=True, key="register_method")
+                        target_type = "email" if register_method == "邮箱注册" else "phone"
+                        target_label = "邮箱" if target_type == "email" else "手机号"
+                        target_placeholder = "输入用于注册的邮箱" if target_type == "email" else "输入手机号"
+                        if target_type == "email":
+                            email_col, send_col = st.columns([1, 0.36], gap="small")
+                            with email_col:
+                                target_value = st.text_input(target_label, key=f"register_{target_type}_target", placeholder=target_placeholder)
+                            with send_col:
+                                st.markdown('<div class="auth-inline-button-spacer"></div>', unsafe_allow_html=True)
+                                if st.button("发送验证码", key=f"register_send_{target_type}", use_container_width=True):
+                                    try:
+                                        result = platform.send_register_code(target_type, target_value)
+                                        if result.get("development_code"):
+                                            st.info(f"开发环境验证码：{result['development_code']}（仅 APP_ENV=development 可见）")
+                                        else:
+                                            st.success("验证码已发送至邮箱，请注意查收。")
+                                    except Exception as exc:
+                                        st.error(str(exc))
+                            code = st.text_input("邮箱验证码", key=f"register_{target_type}_code", placeholder="输入收到的验证码")
+                        else:
+                            target_value = st.text_input(target_label, key=f"register_{target_type}_target", placeholder=target_placeholder)
+                            send_label = "发送验证码" if target_type == "email" else "发送短信验证码"
+                            if st.button(send_label, key=f"register_send_{target_type}", use_container_width=True):
+                                try:
+                                    result = platform.send_register_code(target_type, target_value)
+                                    if result.get("development_code"):
+                                        st.info(f"开发环境验证码：{result['development_code']}（仅 APP_ENV=development 可见）")
+                                    else:
+                                        st.success("验证码已发送至邮箱，请注意查收。" if target_type == "email" else "短信验证码已发送，请注意查收。")
+                                except Exception as exc:
+                                    st.error(str(exc))
+                            code = st.text_input("邮箱验证码" if target_type == "email" else "验证码", key=f"register_{target_type}_code", placeholder="输入收到的验证码")
+                        if st.button("验证并创建账号", key="register_verify_create_btn", type="primary", use_container_width=True):
+                            try:
+                                created_user = platform.verify_register_code_and_create_user(target_type, target_value, code)
+                                st.session_state["registration_pending_user"] = created_user
+                                st.success(f"验证通过，您的启研账号：{created_user['account_id'].upper()}")
+                                st.rerun()
+                            except Exception as exc:
+                                st.error(str(exc))
+                    else:
+                        st.markdown(
+                            f"""
+<div class="auth-step-title">完善账号信息</div>
+<div class="auth-account-id">您的启研账号：<strong>{pending_user['account_id'].upper()}</strong></div>
+<div class="auth-step-copy">该账号可用于后续登录，请妥善保存。</div>
+                            """,
+                            unsafe_allow_html=True,
+                        )
+                        username = st.text_input("用户名 / 昵称", key="register_profile_username", placeholder="设置用户名或昵称")
+                        register_password = st.text_input("设置密码", type="password", key="register_profile_password", placeholder="至少 8 位")
+                        confirm_password = st.text_input("确认密码", type="password", key="register_profile_confirm", placeholder="再次输入密码")
+                        if st.button("完成注册", key="register_complete_btn", type="primary", use_container_width=True):
+                            try:
+                                completed = platform.complete_registration(
+                                    pending_user["id"], username, register_password, confirm_password
+                                )
+                                st.session_state.pop("registration_pending_user", None)
+                                set_authenticated_session(completed)
+                                st.success("注册成功，请使用启研账号或邮箱登录。")
+                                st.rerun()
+                            except Exception as exc:
+                                st.error(str(exc))
+                render_auth_card_footer("首次使用请先注册并完成邮箱验证。注册成功后，系统会生成专属启研账号，可用于后续登录。")
+    st.stop()
+
+def current_user():
+    return st.session_state.get("authenticated_user") or {}
+
+
+def current_task_id():
+    return st.session_state.get("active_platform_task_id")
+
+
+def metric_summary_from_row(row, prefix=None):
+    row = row or {}
+    keys = ["Accuracy", "ACC", "ROC-AUC", "AUC", "F1", "Sensitivity", "Specificity", "test_auc", "test_ACC", "test_F1"]
+    if prefix:
+        keys = [f"{prefix}_{key}" for key in ["auc", "acc", "f1", "sen", "spe"]] + keys
+    return {key: row.get(key) for key in keys if key in row and pd.notna(row.get(key))}
+
+
+def save_best_model_if_requested():
+    if not st.session_state.get("auto_save_trained_model", True):
+        return None
+    user = current_user()
+    user_id = user.get("id")
+    task_id = current_task_id()
+    model_name = st.session_state.get("best_model_name")
+    pipeline = st.session_state.get("best_model")
+    feature_columns = st.session_state.get("feature_columns") or st.session_state.get("final_model_features") or []
+    if not (user_id and pipeline is not None and model_name and feature_columns):
+        return None
+    artifacts = (st.session_state.get("training_artifacts") or {}).get(model_name, {})
+    metrics = artifacts.get("metrics") or st.session_state.get("best_model_result") or {}
+    label_mapping = original_binary_label_map()
+    class_names = [label_mapping.get(0, "0"), label_mapping.get(1, "1")] if label_mapping else []
+    saved = model_service.save_trained_model(
+        user_id=user_id,
+        task_id=task_id,
+        pipeline=pipeline,
+        model_name=model_name,
+        model_type=model_name,
+        feature_columns=list(feature_columns),
+        target_column=st.session_state.get("original_target_column") or st.session_state.get("target_column"),
+        positive_label=st.session_state.get("positive_class") or st.session_state.get("omics_lasso_positive_class"),
+        class_names=class_names,
+        label_mapping=label_mapping,
+        preprocessing_summary=st.session_state.get("preprocessing_summary"),
+        train_metrics=metric_summary_from_row(metrics, "train"),
+        test_metrics=metric_summary_from_row(metrics, "test"),
+        original_filename=st.session_state.get("uploaded_filename"),
+        selected_sheet_name=st.session_state.get("selected_sheet_name"),
+        task_name=task_mode_label(),
+        note="训练完成后自动保存，可用于后续外部验证。",
+    )
+    st.session_state["saved_model_id"] = saved["model_id"]
+    if task_id:
+        try:
+            platform.update_task(
+                task_id,
+                user_id,
+                saved_model_id=saved["model_id"],
+                event_type="训练模型已保存",
+                message="训练模型已保存，可用于后续外部验证。",
+            )
+        except Exception:
+            pass
+    return saved
+
+
+def task_mode_label():
+    mode = st.session_state.get("task_mode", "quick")
+    return {"quick": "快速建模", "standard": "标准建模"}.get(mode, TASK_MODES.get(mode, {}).get("name", mode))
+
+
+def target_labels_summary(df, target_col):
+    if df is None or not target_col or target_col not in df.columns:
+        return None
+    counts = df[target_col].dropna().astype(str).value_counts().head(20)
+    return "；".join(f"{label}: {int(count)}" for label, count in counts.items())
+
+
+def ensure_platform_task(target_col=None, features=None, models=None):
+    task_id = current_task_id()
+    if task_id:
+        return task_id
+    user = current_user()
+    df = st.session_state.get("raw_df")
+    task_id = platform.create_task(
+        user["id"],
+        task_name=f"{task_mode_label()} - {st.session_state.get('uploaded_filename') or '未命名数据'}",
+        task_type=task_mode_label(),
+        original_filename=st.session_state.get("uploaded_filename"),
+        safe_storage_filename=st.session_state.get("safe_storage_filename"),
+        selected_sheet_name=st.session_state.get("selected_sheet_name"),
+        target_column=target_col,
+        target_labels_summary=target_labels_summary(df, target_col),
+        feature_count=len(features or []),
+        model_candidates=models or [],
+    )
+    st.session_state["active_platform_task_id"] = task_id
+    return task_id
+
+
+def task_stage(event_type, message, progress, status=None, **values):
+    task_id = current_task_id()
+    user = current_user()
+    if task_id and user:
+        platform.update_task(task_id, user["id"], status=status, progress=progress,
+                             event_type=event_type, message=message, **values)
+
+
+def record_feature_use(feature_name, action_name, page_name=None, metadata=None):
+    user = current_user()
+    if user:
+        platform.log_feature_use(user["id"], feature_name, page_name or st.session_state.get("page_mode"),
+                                 action_name, current_task_id(), metadata)
+
+
+def render_new_user_guide():
+    st.markdown("## 新手上手指引")
+    st.caption("适用于准备开展预测建模或外部验证的医学科研用户。")
+    steps = [
+        ("1. 上传数据", "上传 Excel 或 CSV。每行建议代表一名研究对象，每列代表一个变量；请先去除直接身份信息。"),
+        ("2. 选择 sheet", "Excel 含多个工作表时，选择真正用于分析的临床数据表，系统会保留中文表名和变量名。"),
+        ("3. 选择目标变量", "选择希望预测的结局，例如“治疗结局”或“是否复发”，并确认阳性类别，例如“复发”或“有效”。"),
+        ("4. 选择训练方式", "快速建模适合初步探索；标准建模适合正式分析，可比较多个模型并进行分层交叉验证。"),
+        ("5. 查看模型对比", "重点查看 AUC、敏感度、特异度及训练集与测试集差距，避免只依据准确率判断。"),
+        ("6. 阅读验证图表", "ROC 观察区分能力；特征重要性用于解释入模变量；有独立队列时再上传外部验证集评估泛化表现。"),
+        ("7. 导出报告", "确认结果后导出 Word 医学分析报告和 Excel 结果表，结合研究设计与临床意义进行解释。"),
+    ]
+    for title, text in steps:
+        st.markdown(f"**{title}**  \n{text}")
+    st.info("平台不替代统计方案审查或临床判断。原始医学数据仅用于当前分析，不应包含可识别个人身份的信息。")
+
+
+def render_task_history():
+    st.markdown("## 我的任务历史")
+    tasks = platform.list_tasks(current_user()["id"])
+    if not tasks:
+        st.info("尚无建模任务记录。开始一次建模后，状态和结果入口会显示在这里。")
+        return
+    columns = ["id", "task_name", "task_type", "original_filename", "selected_sheet_name", "target_column",
+               "selected_model", "status", "progress", "created_at", "duration_seconds", "report_path"]
+    render_dataframe(pd.DataFrame(tasks)[[c for c in columns if c in tasks[0]]], key="my_task_history", height=340, hide_index=True)
+    chosen = st.selectbox("查看任务事件", [task["id"] for task in tasks], format_func=lambda tid: f"任务 #{tid}")
+    events = platform.list_task_events(chosen)
+    events_df = pd.DataFrame(events)
+    if not events_df.empty:
+        timestamps = pd.to_datetime(events_df["created_at"], errors="coerce")
+        events_df["阶段耗时（秒）"] = timestamps.diff().dt.total_seconds().fillna(0).round(2)
+    render_dataframe(events_df, key="my_task_events", height=270, hide_index=True)
+
+
+def render_active_task_status():
+    task_id = current_task_id()
+    if not task_id or not current_user():
+        return
+    tasks = platform.list_tasks(current_user()["id"])
+    task = next((item for item in tasks if item["id"] == task_id), None)
+    if not task:
+        return
+    status_text = {"pending": "待运行", "running": "运行中", "succeeded": "已完成",
+                   "failed": "失败", "cancelled": "已取消"}.get(task["status"], task["status"])
+    st.markdown(f"**任务 #{task_id}：{status_text}**　进度 {task.get('progress', 0)}%")
+    st.progress(int(task.get("progress", 0)) / 100)
+    events = platform.list_task_events(task_id)
+    if events:
+        latest = events[-1]
+        st.caption(f"当前阶段：{latest['event_type']} | {latest.get('message') or ''}")
+        with st.expander("查看阶段耗时", expanded=False):
+            event_df = pd.DataFrame(events)
+            timestamps = pd.to_datetime(event_df["created_at"], errors="coerce")
+            event_df["阶段耗时（秒）"] = timestamps.diff().dt.total_seconds().fillna(0).round(2)
+            render_dataframe(event_df[["event_type", "message", "progress", "created_at", "阶段耗时（秒）"]],
+                             key=f"active_task_events_{task_id}", height=240, hide_index=True)
+
+
+def render_feedback_page():
+    st.markdown("## 反馈 / 留言 / 问题建议")
+    feedback_type = st.selectbox("反馈类型", ["使用问题", "功能建议", "结果解释疑问", "其他"], key="feedback_type")
+    content = st.text_area("问题描述", height=160, key="feedback_content")
+    contact = st.text_input("联系方式（选填）", key="feedback_contact")
+    linked = st.checkbox("关联当前建模任务", value=bool(current_task_id()), key="feedback_link_task")
+    if st.button("提交反馈", type="primary", key="submit_feedback"):
+        try:
+            platform.submit_feedback(
+                current_user()["id"], feedback_type, content, contact,
+                st.session_state.get("page_mode"), current_task_id() if linked else None,
+            )
+            record_feature_use("反馈", "提交反馈", "反馈")
+            st.success("反馈已提交，管理员可在后台查看处理状态。")
+        except Exception as exc:
+            st.error(str(exc))
+
+
+def render_admin_page():
+    if current_user().get("role") != "admin":
+        st.error("无权限访问。")
+        return
+    st.markdown("## 后台管理")
+    users_tab, tasks_tab, models_tab, events_tab, usage_tab, feedback_tab = st.tabs(
+        ["用户列表", "任务状态", "保存模型", "任务错误日志", "功能使用日志", "反馈列表"]
+    )
+    with users_tab:
+        users = platform.list_users()
+        render_dataframe(pd.DataFrame(users), key="admin_users", height=330, hide_index=True)
+        if users:
+            selected_user = st.selectbox("用户详情", users, format_func=lambda row: f"#{row['id']} {row['username']}", key="admin_selected_user")
+            user_tasks = platform.list_tasks(selected_user["id"])
+            st.json({k: v for k, v in selected_user.items() if k != "password_hash"})
+            render_dataframe(pd.DataFrame(user_tasks), key="admin_user_tasks", height=240, hide_index=True)
+    with tasks_tab:
+        render_dataframe(pd.DataFrame(platform.list_tasks(is_admin=True)), key="admin_tasks", height=400, hide_index=True)
+    with models_tab:
+        rows = model_service.list_models(is_admin=True)
+        render_dataframe(pd.DataFrame(rows), key="admin_trained_models", height=360, hide_index=True)
+    with events_tab:
+        events = platform.list_task_events()
+        errors = [event for event in events if event["event_type"] == "任务失败"]
+        render_dataframe(pd.DataFrame(errors), key="admin_errors", height=350, hide_index=True)
+    with usage_tab:
+        render_dataframe(pd.DataFrame(platform.list_usage_logs()), key="admin_usage", height=360, hide_index=True)
+    with feedback_tab:
+        feedback_rows = platform.list_feedback()
+        render_dataframe(pd.DataFrame(feedback_rows), key="admin_feedback", height=330, hide_index=True)
+        if feedback_rows:
+            selected = st.selectbox("选择反馈", feedback_rows, format_func=lambda row: f"#{row['id']} {row['username']} - {row['status']}", key="admin_feedback_row")
+            new_status = st.selectbox("处理状态", ["未读", "已读", "已处理"], index=["未读", "已读", "已处理"].index(selected["status"]), key="admin_feedback_status")
+            note = st.text_area("管理员备注", value=selected.get("admin_note") or "", key="admin_feedback_note")
+            if st.button("更新反馈状态", key="admin_update_feedback"):
+                platform.update_feedback(selected["id"], new_status, note)
+                st.success("反馈状态已更新。")
+                st.rerun()
+
+
+def render_model_library_page():
+    user = current_user()
+    models = model_service.list_models(user_id=user.get("id"), is_admin=False)
+    st.markdown("## 我的模型库")
+    if not models:
+        st.info("暂无已保存模型。训练完成后开启保存选项，模型会出现在这里。")
+        return
+    rows = []
+    for item in models:
+        test_metrics = json.loads(item.get("test_metrics_json") or "{}")
+        features = json.loads(item.get("feature_columns_json") or "[]")
+        rows.append({
+            "模型ID": item["model_id"],
+            "模型名称": item["model_name"],
+            "模型类型": item["model_type"],
+            "训练时间": item["created_at"],
+            "训练任务ID": item.get("task_id"),
+            "训练数据": item.get("original_filename"),
+            "目标变量": item.get("target_column"),
+            "特征数": len(features),
+            "AUC": test_metrics.get("test_auc") or test_metrics.get("ROC-AUC") or test_metrics.get("AUC"),
+            "Accuracy": test_metrics.get("test_acc") or test_metrics.get("Accuracy") or test_metrics.get("ACC"),
+        })
+    render_dataframe(pd.DataFrame(rows), key="model_library_table", height=320, hide_index=True)
+    selected = st.selectbox("查看模型详情", models, format_func=lambda row: f"{row['model_id']} · {row['model_name']} · {row.get('target_column') or ''}", key="model_library_selected")
+    if selected:
+        feature_columns = json.loads(selected.get("feature_columns_json") or "[]")
+        train_metrics = json.loads(selected.get("train_metrics_json") or "{}")
+        test_metrics = json.loads(selected.get("test_metrics_json") or "{}")
+        st.markdown("### 模型详情")
+        st.json({
+            "模型ID": selected["model_id"],
+            "模型类型": selected["model_type"],
+            "训练任务ID": selected.get("task_id"),
+            "训练数据文件": selected.get("original_filename"),
+            "sheet": selected.get("selected_sheet_name"),
+            "目标变量": selected.get("target_column"),
+            "阳性标签": selected.get("positive_label"),
+            "特征数量": len(feature_columns),
+            "训练指标": train_metrics,
+            "测试指标": test_metrics,
+            "模型文件": selected.get("model_artifact_path"),
+            "metadata": selected.get("metadata_path"),
+            "创建时间": selected.get("created_at"),
+        })
+        with st.expander("查看特征列表", expanded=False):
+            st.write(feature_columns)
+        c1, c2 = st.columns(2)
+        with c1:
+            if st.button("用于外部验证", key="model_library_use_external", type="primary"):
+                st.session_state["platform_view"] = "建模工作台"
+                st.session_state["current_step_idx"] = next((idx for idx, step in enumerate(active_steps()) if step["id"] == "external"), st.session_state.get("current_step_idx", 0))
+                st.session_state["external_model_source"] = "使用已保存模型"
+                st.session_state["selected_saved_model_id"] = selected["model_id"]
+                st.rerun()
+        with c2:
+            if st.button("停用模型记录", key="model_library_deactivate"):
+                model_service.deactivate_model(selected["model_id"], user_id=user.get("id"), is_admin=False)
+                st.success("模型记录已停用。")
+                st.rerun()
+
+
+def render_platform_navigation():
+    user = current_user()
+    with st.sidebar:
+        st.markdown(f"**{user.get('username')}**  \n角色：{'管理员' if user.get('role') == 'admin' else '普通用户'}")
+        options = ["建模工作台", "我的任务历史", "我的模型库", "新手上手指引", "反馈留言"]
+        if user.get("role") == "admin":
+            options.append("后台管理")
+        view = st.radio("平台导航", options, key="platform_view")
+        if not st.session_state.get("chinese_font_name"):
+            with st.expander("环境提示", expanded=False):
+                st.caption("当前环境未检测到常用中文字体。页面文字可显示，但导出的静态图及报告可能出现中文缺字。")
+        if st.button("退出登录", key="logout_btn", use_container_width=True):
+            for key in ["authenticated_user", "active_platform_task_id", "user_id", "account_id", "username", "role", "is_authenticated"]:
+                st.session_state.pop(key, None)
+            st.rerun()
+    if view == "我的任务历史":
+        render_task_history()
+        return True
+    if view == "我的模型库":
+        render_model_library_page()
+        return True
+    if view == "新手上手指引":
+        render_new_user_guide()
+        return True
+    if view == "反馈留言":
+        render_feedback_page()
+        return True
+    if view == "后台管理":
+        render_admin_page()
+        return True
+    return False
 
 
 def inject_css():
     st.markdown(
         """
 <style>
-.block-container { padding-top: 1.15rem; padding-bottom: 2.6rem; max-width: 1180px; }
-h1 { font-size: 1.82rem !important; font-weight: 750 !important; letter-spacing: -0.01em; }
-h2 { font-size: 1.25rem !important; margin-top: 1.1rem !important; }
-h3 { font-size: 1.05rem !important; }
-div[data-testid="stMetric"] {
-    background: #ffffff; border: 1px solid #e5e7eb; padding: 0.72rem 0.85rem;
-    border-radius: 10px; box-shadow: none;
+:root {
+    --qiyan-bg:#F6F8FC;
+    --qiyan-card:#FFFFFF;
+    --qiyan-card-soft:#F8FBFD;
+    --qiyan-text:#1F2D3D;
+    --qiyan-muted:#6B7280;
+    --qiyan-border:#E7EDF5;
+    --qiyan-accent:#2F6FA5;
+    --qiyan-accent-hover:#285D88;
+    --qiyan-accent-soft:#EEF5FB;
+    --qiyan-notice:#FAF6EA;
+    --qiyan-radius:16px;
+    --qiyan-radius-lg:22px;
+    --qiyan-shadow:0 10px 28px rgba(47,111,165,0.08);
 }
-div[data-testid="stMetric"] label { color:#64748b !important; font-size:0.78rem !important; }
-div[data-testid="stMetricValue"] { font-size:1.15rem !important; color:#0f172a !important; }
-div[data-testid="stAlert"] {
-    border-radius: 8px !important;
-    border-color: #dbeafe !important;
-    padding: 0.55rem 0.7rem !important;
+.stApp { background:var(--qiyan-bg); color:var(--qiyan-text); }
+.stApp:has(.auth-page-marker) {
+    background-color:#F3F8FD;
+    overflow:hidden;
 }
-section[data-testid="stSidebar"] { background: #f8fafc; }
-section[data-testid="stSidebar"] .block-container { padding-top: 1.35rem; }
-section[data-testid="stSidebar"] button {
-    border: 0 !important;
-    background: transparent !important;
-    box-shadow: none !important;
-    min-height: 30px !important;
-    padding: 0.15rem 0.25rem !important;
-    color: #64748b !important;
-    text-align: left !important;
+header[data-testid="stHeader"], .stAppHeader, [data-testid="stToolbar"], [data-testid="stDecoration"],
+#MainMenu, footer, [data-testid="stStatusWidget"] {
+    display:none !important;
+    visibility:hidden !important;
+    height:0 !important;
 }
-section[data-testid="stSidebar"] button:hover {
-    background: #eff6ff !important;
-    color: #2563eb !important;
+[data-testid="stAppViewContainer"] > .main { padding-top:0 !important; }
+.block-container { max-width:1160px; padding-top:0.35rem; padding-bottom:2.2rem; }
+.auth-page-marker { height:0; margin:0; padding:0; }
+.block-container:has(.auth-page-marker) {
+    position:relative; z-index:1; max-width:none; width:100%; height:100vh;
+    padding:0 !important; overflow:hidden;
 }
-section[data-testid="stSidebar"] button p {
-    font-size: 0.86rem !important;
-    line-height: 1.25 !important;
+div.st-key-auth_page_root {
+    position:relative; isolation:isolate; width:100%; min-height:100vh; height:100vh; overflow:hidden;
 }
-.sidebar-brand {
-    padding: 0.2rem 0 0.75rem 0;
-    border-bottom: 1px solid #e5e7eb;
-    margin-bottom: 0.8rem;
+div.st-key-auth_page_root > div {
+    position:relative; min-height:100vh; height:100vh; gap:0 !important;
 }
-.sidebar-brand-title {
-    color: #0f172a;
-    font-size: 1.18rem;
-    font-weight: 760;
-    line-height: 1.25;
+div.st-key-auth_page_root div[data-testid="stElementContainer"]:has(.auth-background-layer) {
+    position:absolute; inset:0; z-index:0; pointer-events:none;
 }
-.sidebar-brand-subtitle {
-    color: #64748b;
-    font-size: 0.82rem;
-    margin-top: 0.2rem;
+.auth-background-layer {
+    position:absolute; inset:0; width:100%; height:100%; z-index:0;
 }
-.sidebar-task-label {
-    color: #64748b;
-    font-size: 0.78rem;
-    margin-bottom: 0.12rem;
+div.st-key-auth_page_root div[data-testid="stHorizontalBlock"]:has(.auth-brand-panel) {
+    position:relative; z-index:1; display:grid !important;
+    grid-template-columns:minmax(0, 670px) 450px;
+    column-gap:clamp(72px, 5.4vw, 94px);
+    width:min(calc(100vw - 84px), 1320px); height:100vh;
+    margin:0 auto; align-items:center; justify-content:center;
 }
-.sidebar-task-name {
-    color: #0f172a;
-    font-size: 0.95rem;
-    font-weight: 680;
-    margin-bottom: 0.55rem;
+div.st-key-auth_page_root div[data-testid="stHorizontalBlock"]:has(.auth-brand-panel) > div[data-testid="stColumn"] {
+    width:auto !important; min-width:0 !important; flex:none !important;
 }
-.sidebar-phase {
-    border: 1px solid #e5e7eb;
-    border-radius: 8px;
-    background: #ffffff;
-    padding: 0.56rem 0.62rem;
-    margin: 0.42rem 0;
+.auth-brand-panel {
+    position:relative; width:100%; max-width:660px; padding:0;
+    display:flex; flex-direction:column; justify-content:center;
 }
-.sidebar-phase.active {
-    background: #eff6ff;
-    border-color: #bfdbfe;
+.auth-brand-lockup { position:relative; z-index:1; display:flex; align-items:center; gap:1.05rem; margin-bottom:1.8rem; }
+.auth-logo {
+    width:80px; height:80px; display:flex; align-items:center; justify-content:center; overflow:hidden;
+    border:1px solid #D6E4F5; border-radius:21px; background:rgba(255,255,255,0.8);
+    box-shadow:0 7px 20px rgba(47,111,165,0.055);
 }
-.sidebar-phase-header {
-    display: flex;
-    gap: 0.55rem;
-    align-items: baseline;
+.auth-logo-img { width:84px; height:84px; object-fit:cover; display:block; }
+.auth-name-cn { color:#152E50; font-size:1.82rem; font-weight:760; line-height:1.12; letter-spacing:0.05em; }
+.auth-name-en { margin-top:0.33rem; color:#3F638B; font-size:0.99rem; font-weight:660; letter-spacing:0.055em; }
+.auth-kicker {
+    position:relative; z-index:1; display:inline-flex; align-self:flex-start; align-items:center;
+    color:#3678C9; background:rgba(232,243,255,0.78); border:1px solid #BDD9F5;
+    border-radius:999px; padding:0.42rem 1.05rem; font-size:0.87rem; font-weight:690; margin-bottom:1.15rem;
 }
-.sidebar-phase-no {
-    color: #2563eb;
-    font-size: 0.8rem;
-    font-weight: 760;
-    min-width: 1.55rem;
+.auth-title {
+    font-family:"STZhongsong", "华文中宋", "Songti SC", "Noto Serif SC", "Source Han Serif SC", "SimSun", serif !important;
+    position:relative; z-index:1; max-width:650px; color:#172A3D !important;
+    font-size:clamp(2.8rem, 3.08vw, 3.16rem) !important;
+    font-weight:600 !important; line-height:1.2 !important; letter-spacing:0.04em !important;
+    margin:0 0 0.9rem 0 !important;
 }
-.sidebar-phase-title {
-    color: #0f172a;
-    font-size: 0.92rem;
-    font-weight: 720;
+.auth-description {
+    position:relative; z-index:1; max-width:625px; margin:0 0 1.02rem 0;
+    color:#4E6682; font-size:0.92rem; line-height:1.68;
 }
-.sidebar-phase-status {
-    color: #64748b;
-    font-size: 0.76rem;
-    margin-left: auto;
+.auth-feature-grid {
+    position:relative; z-index:1; display:grid; grid-template-columns:repeat(2, minmax(0, 1fr));
+    gap:0.72rem 0.95rem; max-width:582px; margin-bottom:0.92rem;
 }
-.sidebar-step-list {
-    border-left: 2px solid #dbeafe;
-    margin: 0.5rem 0 0.05rem 0.55rem;
-    padding-left: 0.7rem;
+.auth-feature-chip {
+    min-height:49px; display:flex; align-items:center; gap:0.72rem; padding:0.52rem 0.72rem;
+    color:#284561; font-size:0.85rem; font-weight:650; border-radius:9px;
+    border:1px solid rgba(202,220,238,0.92); background:rgba(255,255,255,0.6);
+    box-shadow:inset 0 1px 0 rgba(255,255,255,0.62);
 }
-.sidebar-step-row {
-    display: flex;
-    gap: 0.48rem;
-    align-items: center;
-    min-height: 1.45rem;
-    color: #64748b;
-    font-size: 0.84rem;
+.auth-feature-icon {
+    width:29px; height:29px; flex:0 0 auto; display:flex; align-items:center; justify-content:center;
+    color:#397CCE; border-radius:9px; background:#EAF3FF;
 }
-.sidebar-dot {
-    width: 0.44rem;
-    height: 0.44rem;
-    border-radius: 999px;
-    background: #cbd5e1;
-    flex: 0 0 auto;
+.auth-feature-icon svg {
+    width:18px; height:18px; fill:none; stroke:currentColor; stroke-width:1.8;
+    stroke-linecap:round; stroke-linejoin:round;
 }
-.sidebar-dot.active,
-.sidebar-dot.done {
-    background: #2563eb;
+.auth-guide-module {
+    position:relative; z-index:1; max-width:625px; padding:0.7rem 0.76rem 0.7rem;
+    border:1px solid rgba(203,220,237,0.88); border-radius:12px;
+    background:rgba(255,255,255,0.63);
+    box-shadow:0 4px 15px rgba(47,111,165,0.035);
 }
-.sidebar-step-row.active {
-    color: #0f172a;
-    font-weight: 700;
+.auth-guide-head { display:flex; align-items:flex-start; gap:0.55rem; margin-bottom:0.5rem; }
+.auth-guide-icon {
+    width:23px; height:23px; flex:0 0 auto; display:flex; align-items:center; justify-content:center;
+    border-radius:7px; color:var(--qiyan-accent); background:var(--qiyan-accent-soft);
+    border:1px solid #D7E5F0; font-family:Georgia, serif; font-size:0.83rem; font-weight:700;
 }
-.sidebar-step-row.done {
-    color: #334155;
+.auth-guide-title { color:#203D57; font-size:0.85rem; font-weight:720; margin-bottom:0.14rem; }
+.auth-guide-copy { color:#63778A; font-size:0.73rem; line-height:1.4; }
+.auth-guide-steps { display:grid; grid-template-columns:repeat(2, minmax(0, 1fr)); gap:0.38rem; }
+.auth-guide-step {
+    display:grid; grid-template-columns:31px 30px minmax(0, 1fr); gap:0.42rem; align-items:center;
+    min-height:44px; padding:0.26rem 0.34rem; border-radius:9px;
 }
-.med-card {
-    background: #ffffff; border: 1px solid #e5e7eb; border-radius: 10px;
-    padding: 0.78rem 0.95rem; box-shadow: none; margin-bottom: 0.75rem;
+.auth-guide-step { border:1px solid rgba(218,231,243,0.84); background:rgba(250,252,255,0.66); }
+.auth-guide-step:last-child { grid-column:span 2; min-height:44px; }
+.auth-guide-index {
+    height:31px; display:flex; align-items:center; justify-content:center; border-radius:7px;
+    color:#FFFFFF; background:linear-gradient(145deg, #3F82D9, #2F6FA5);
+    font-size:0.69rem; font-weight:760; letter-spacing:0.04em; line-height:1;
 }
-.subtle-text { color: #64748b; font-size: 0.92rem; }
-.status-pill {
-    display: inline-block; padding: 0.18rem 0.54rem; margin-left: 0.28rem;
-    border-radius: 999px; background: #f8fafc; color: #334155; border: 1px solid #e2e8f0;
-    font-size: 0.78rem; font-weight: 650;
+.auth-guide-step-icon {
+    height:30px; width:30px; display:flex; align-items:center; justify-content:center;
+    border-radius:8px; background:#EAF3FB; color:#397ABB;
 }
-.stepper {
-    display:flex;
-    flex-direction:row;
-    flex-wrap:nowrap;
-    gap:0.5rem;
-    margin:0.45rem 0 0.55rem 0;
-    overflow-x:auto;
-    overflow-y:hidden;
-    max-width:100%;
-    padding:0.15rem 0 0.55rem 0;
+.auth-guide-step-icon svg { width:18px; height:18px; fill:none; stroke:currentColor; stroke-width:1.8; stroke-linecap:round; stroke-linejoin:round; }
+.auth-guide-step-title { display:block; color:#28465F; font-size:0.73rem; line-height:1.3; font-weight:700; }
+.auth-guide-step-copy { display:block; color:#64788A; font-size:0.66rem; line-height:1.3; margin-top:0.03rem; }
+div.st-key-auth_card {
+    width:450px; max-width:100%; margin:0 auto; padding:2.7rem 2.55rem 2.5rem !important;
+    box-sizing:border-box; max-height:none; overflow:visible; scrollbar-width:none;
+    border:1px solid rgba(228,236,244,0.72); border-radius:27px; background:rgba(255,255,255,0.955);
+    box-shadow:0 17px 42px rgba(38,68,100,0.085), 0 2px 8px rgba(38,68,100,0.026);
+    backdrop-filter:blur(3px);
 }
-.step-chip {
-    display:inline-flex;
-    align-items:center;
-    justify-content:center;
-    white-space:nowrap;
-    min-width:fit-content;
-    height:34px;
-    padding:0 13px;
-    border-radius:999px;
-    border:1px solid #d1d5db;
-    color:#374151 !important;
-    background:#ffffff;
-    font-size:14px;
-    font-weight:650;
-    line-height:1;
-    text-decoration:none !important;
+.auth-card-marker { height:0; }
+.auth-card-header { margin-bottom:1.65rem; }
+.auth-card-brand { display:flex; align-items:center; gap:0.72rem; margin-bottom:1.55rem; }
+.auth-card-logo { width:50px; height:50px; border-radius:13px; overflow:hidden; background:var(--qiyan-accent-soft); border:1px solid #DCE8F1; display:flex; align-items:center; justify-content:center; }
+.auth-card-logo-img { display:block; width:54px; height:54px; object-fit:cover; }
+.auth-card-overline { color:#183451; font-size:0.9rem; line-height:1.25; font-weight:730; }
+.auth-card-brand-en { color:var(--qiyan-accent); font-size:0.67rem; line-height:1.2; letter-spacing:0.08em; font-weight:680; margin-top:0.17rem; }
+.auth-card-title { color:#142D4C; font-size:1.62rem; font-weight:760; line-height:1.3; margin-bottom:0.62rem; }
+.auth-card-copy { max-width:395px; color:#677B91; font-size:0.85rem; line-height:1.72; }
+div.st-key-auth_card div[data-testid="stTabs"] [data-baseweb="tab-list"] {
+    height:48px; display:flex; align-items:center; gap:0; padding:0.22rem; border-radius:11px;
+    border:1px solid #D9E6F2; background:#EFF5FB; margin-bottom:1.78rem;
 }
-.step-chip.done { color:#1d4ed8 !important; background:#eff6ff; border-color:#bfdbfe; }
-.step-chip.active { color:#2563eb !important; background:#dbeafe; border-color:#2563eb; box-shadow:none; }
-.step-chip.skipped { color:#475569 !important; background:#f8fafc; border-color:#cbd5e1; }
-.step-chip.disabled { pointer-events:none; opacity:0.62; }
-.main-progress-wrap { margin: 0.1rem 0 0.95rem 0; }
-.main-progress-meta {
-    display:flex; justify-content:space-between; color:#64748b; font-size:0.82rem;
-    margin-bottom:0.35rem;
+div.st-key-auth_card div[data-testid="stTabs"] button[role="tab"] {
+    flex:1; display:flex; align-items:center; justify-content:center; height:40px; min-height:40px;
+    border-radius:9px; color:#657A91; font-weight:650; font-size:15px; line-height:normal;
+    border:none; background:transparent; padding:0 !important;
 }
-.main-progress-track {
-    width:100%; height:7px; background:#e5e7eb; border-radius:999px; overflow:hidden;
+div.st-key-auth_card div[data-testid="stTabs"] button[role="tab"] p {
+    margin:0 !important; line-height:normal !important; font-size:15px !important;
 }
-.main-progress-fill {
-    height:7px; background:#2563eb; border-radius:999px;
+div.st-key-auth_card div[data-testid="stTabs"] button[role="tab"][aria-selected="true"] {
+    color:var(--qiyan-accent); background:#FFFFFF; box-shadow:0 2px 8px rgba(47,111,165,0.1);
 }
-.step-section-header {
-    margin-top: 0.35rem;
-    margin-bottom: 0.85rem;
-    padding: 0.15rem 0 0.5rem 0;
-    border-bottom: 1px solid #e5e7eb;
+div.st-key-auth_card div[data-testid="stTabs"] [data-baseweb="tab-highlight"],
+div.st-key-auth_card div[data-testid="stTabs"] [data-baseweb="tab-border"] {
+    display:none;
 }
-.step-title {
-    font-size: 1.38rem;
-    font-weight: 700;
-    color: #1e293b;
-    margin-bottom: 0.3rem;
-    line-height: 1.25;
+div.st-key-auth_card label {
+    color:#263F5B !important; font-size:15px !important; font-weight:650 !important; line-height:1.35 !important;
 }
-.step-desc {
-    font-size: 0.9rem;
-    color: #64748b;
-    line-height: 1.5;
+div.st-key-auth_card div[data-testid="stTextInput"] { position:relative; }
+div.st-key-auth_card div[data-testid="stTextInput"]::before {
+    content:""; position:absolute; z-index:2; left:15px; bottom:15px; width:18px; height:18px;
+    background:center / contain no-repeat url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='%2394A8BE' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M20 21a8 8 0 0 0-16 0'/%3E%3Ccircle cx='12' cy='7' r='4'/%3E%3C/svg%3E");
 }
-.wizard-footer {
-    margin-top:1.4rem; padding-top:1rem; border-top:1px solid #e5e7eb;
+div.st-key-auth_card div[data-testid="stTextInput"]:has(input[type="password"])::before {
+    background-image:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='%2394A8BE' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Crect x='5' y='10' width='14' height='11' rx='2'/%3E%3Cpath d='M8 10V7a4 4 0 0 1 8 0v3'/%3E%3C/svg%3E");
 }
-.guide-card {
-    background:#f8fafc; border:1px solid #e2e8f0; color:#1e293b;
-    border-radius:8px; padding:0.48rem 0.7rem; margin:0.25rem 0 0.75rem 0;
-    min-height:42px; display:flex; gap:0.55rem; align-items:center; flex-wrap:wrap;
+div.st-key-auth_card div[data-baseweb="input"] {
+    height:48px; min-height:48px; display:flex; align-items:center;
+    border-radius:11px; background:#FDFEFF; border-color:#DBE5EF;
 }
-.guide-card span { color:#475569; font-size:0.92rem; }
-.product-note,
-.method-tip,
-.compact-info {
-    border:1px solid #e2e8f0;
-    background:#f8fafc;
-    color:#334155;
-    border-radius:8px;
-    padding:0.48rem 0.66rem;
-    margin:0.45rem 0 0.75rem 0;
-    font-size:0.88rem;
-    line-height:1.45;
+div.st-key-auth_card input {
+    height:100% !important; min-height:0 !important; padding-left:44px !important; padding-right:14px !important;
+    padding-top:0 !important; padding-bottom:0 !important; font-size:16px !important;
+    line-height:normal !important; color:#1F2D3D;
 }
-.method-tip {
-    border-color:#bfdbfe;
-    background:#eff6ff;
+div.st-key-auth_card input::placeholder {
+    color:#8FA1B5 !important; font-size:16px !important; opacity:1 !important;
 }
-.compact-info {
-    display:inline-block;
-    margin:0.25rem 0 0.7rem 0;
+div.st-key-auth_card div.stButton > button {
+    min-height:48px !important; height:48px !important; margin-top:0.5rem !important;
+    display:flex !important; align-items:center !important; justify-content:center !important;
+    border-radius:11px !important; font-weight:680 !important; font-size:16px !important; line-height:normal !important;
+    padding:0 1rem !important;
 }
-div.stButton > button[kind="primary"],
-div.stDownloadButton > button[kind="primary"] {
-    background:#2563eb !important;
-    border-color:#2563eb !important;
-    color:#ffffff !important;
+div.st-key-auth_card div.stButton > button p {
+    margin:0 !important; line-height:normal !important; font-size:16px !important;
 }
-div.stButton > button[kind="primary"]:hover,
-div.stDownloadButton > button[kind="primary"]:hover {
-    background:#1d4ed8 !important;
-    border-color:#1d4ed8 !important;
+div.st-key-auth_card div.stButton > button[kind="primary"] {
+    background:var(--qiyan-accent) !important; border-color:var(--qiyan-accent) !important;
+    box-shadow:0 8px 18px rgba(47,111,165,0.18) !important;
 }
-div.stButton > button {
-    border-radius:8px !important;
-    min-height:2.35rem !important;
+div.st-key-auth_card div.stButton > button[kind="primary"]:hover {
+    background:var(--qiyan-accent-hover) !important; border-color:var(--qiyan-accent-hover) !important;
 }
-div[data-testid="stProgress"] > div > div > div > div {
-    background-color:#2563eb !important;
+.auth-inline-button-spacer { height:27px; }
+div.st-key-register_send_email div.stButton > button,
+div.st-key-register_send_phone div.stButton > button {
+    color:var(--qiyan-accent) !important; background:#E8F2FC !important; border:1px solid #9BC3E8 !important;
+    box-shadow:0 4px 10px rgba(47,111,165,0.08) !important;
 }
-input[type="checkbox"]:checked {
-    accent-color:#2563eb !important;
+div.st-key-register_send_email div.stButton > button:hover,
+div.st-key-register_send_phone div.stButton > button:hover {
+    color:#FFFFFF !important; background:var(--qiyan-accent) !important; border-color:var(--qiyan-accent) !important;
 }
-.danger-button button {
-    background:#ef4444 !important;
-    border-color:#ef4444 !important;
-    color:#ffffff !important;
+div.st-key-register_send_email div.stButton > button:active,
+div.st-key-register_send_phone div.stButton > button:active {
+    background:var(--qiyan-accent-hover) !important; border-color:var(--qiyan-accent-hover) !important;
 }
-.danger-button button:hover {
-    background:#dc2626 !important;
-    border-color:#dc2626 !important;
-    color:#ffffff !important;
+.auth-card-footer {
+    display:flex; align-items:flex-start; gap:0.65rem; margin-top:1.7rem; padding:1.1rem 0 0;
+    color:#60778F; font-size:0.76rem; line-height:1.55; border-top:1px solid #E4ECF4;
 }
-.wizard-footer {
-    margin-top:1.6rem;
-    padding-top:1rem;
-    border-top:1px solid #e5e7eb;
+.auth-step-title {
+    color:#142D4C; font-size:1.08rem; line-height:1.35; font-weight:760; margin:0 0 0.32rem;
 }
-.bottom-action-row {
-    margin-top:0.3rem;
+.auth-step-copy {
+    color:#63778A; font-size:0.86rem; line-height:1.62; margin:0 0 1rem;
 }
-.bottom-action-row div[data-testid="column"] {
-    display:flex;
-    align-items:center;
+.auth-account-id {
+    margin:0.2rem 0 0.7rem; padding:0.82rem 0.92rem; border-radius:11px;
+    color:#284561; background:#F1F7FC; border:1px solid #DCE8F1; font-size:1rem; line-height:1.35;
 }
-.bottom-action-row div.stButton {
-    width:100%;
+.auth-account-id strong {
+    color:#2F6FA5; font-size:1.2rem; letter-spacing:0.02em;
 }
-.bottom-action-row div.stButton > button {
-    width:100%;
-    min-height:2.35rem !important;
+.auth-shield-dot {
+    width:17px; height:17px; flex:0 0 auto; margin-top:0.12rem; border-radius:50%;
+    display:flex; align-items:center; justify-content:center; color:var(--qiyan-accent);
+    background:#FFFFFF; border:1.4px solid var(--qiyan-accent);
+    font-family:Georgia, serif; font-size:0.7rem; font-weight:700;
+}
+.home-shell { min-height:calc(100vh - 3.5rem); }
+.home-nav { display:flex; align-items:center; justify-content:space-between; gap:1rem; padding:0.3rem 0 0.9rem 0; }
+.home-brand { display:flex; align-items:center; gap:0.62rem; color:var(--qiyan-text); font-weight:720; }
+.home-brand-mark { width:38px; height:38px; border-radius:11px; border:1px solid var(--qiyan-border); background:#FFFFFF; overflow:hidden; display:flex; align-items:center; justify-content:center; }
+.home-brand-mark img { width:46px; height:46px; object-fit:cover; display:block; }
+.home-nav-spacer { min-height:38px; }
+.home-hero { align-items:center; padding:2.45rem 0 2rem 0; }
+.home-kicker { display:inline-flex; align-items:center; border:1px solid #D7DFE7; background:#EEF3F7; color:#28465F; border-radius:999px; padding:0.32rem 0.68rem; font-size:0.82rem; font-weight:650; margin-bottom:1.15rem; }
+.home-title { font-family:"Noto Serif SC", "Source Han Serif SC", "STZhongsong", "SimSun", serif !important; color:#172638 !important; font-size:52px !important; line-height:1.06 !important; font-weight:650 !important; letter-spacing:-0.02em !important; margin:0 !important; }
+.home-en { color:#28465F; font-size:1.1rem; font-weight:690; margin-top:0.62rem; letter-spacing:0.01em; }
+.home-lead { color:#4F5F6E; font-size:1.02rem; line-height:1.78; margin-top:1.25rem; max-width:650px; }
+.home-soft-copy { color:#6A7480; font-size:0.96rem; line-height:1.72; margin-top:0.75rem; max-width:650px; }
+.home-actions { display:flex; align-items:center; gap:0.82rem; flex-wrap:wrap; margin-top:1.65rem; }
+.home-visual { position:relative; min-height:420px; display:flex; align-items:center; justify-content:center; }
+.brand-hero-card { width:min(390px, 94%); min-height:430px; display:grid; grid-template-rows:auto minmax(225px, 1fr) auto; gap:0.9rem; padding:1.15rem; border:1px solid #E6ECF2; border-radius:24px; background:linear-gradient(180deg, #FFFFFF 0%, #F8FAFC 100%); box-shadow:0 14px 34px rgba(47,111,165,0.08); }
+.brand-hero-badge { justify-self:start; color:#2F6FA5; background:#F1F7FC; border:1px solid #E3EAF2; border-radius:999px; padding:0.32rem 0.62rem; font-size:0.72rem; font-weight:680; letter-spacing:0.01em; }
+.brand-hero-visual { position:relative; min-height:245px; border:1px solid #E3EAF2; border-radius:20px; background:linear-gradient(145deg, #F8FBFD 0%, #EEF5FB 100%); overflow:hidden; display:flex; align-items:flex-end; justify-content:center; padding:1.1rem 1rem 1.05rem; box-shadow:inset 0 1px 0 rgba(255,255,255,0.72); }
+.brand-hero-panel { position:absolute; inset:0; opacity:0.92; pointer-events:none; }
+.brand-hero-grid { position:absolute; left:1.05rem; right:1.05rem; top:1.05rem; bottom:1.05rem; background-image:linear-gradient(rgba(95,134,168,0.08) 1px, transparent 1px), linear-gradient(90deg, rgba(95,134,168,0.08) 1px, transparent 1px); background-size:34px 34px; border-radius:16px; }
+.brand-hero-axis { position:absolute; left:2rem; right:2rem; bottom:3.1rem; height:1px; background:rgba(95,134,168,0.22); }
+.brand-hero-axis::before { content:""; position:absolute; left:0; bottom:0; width:1px; height:112px; background:rgba(95,134,168,0.18); }
+.brand-hero-bars { position:absolute; left:2.45rem; bottom:3.15rem; display:flex; align-items:flex-end; gap:0.34rem; height:72px; }
+.brand-hero-bars span { width:9px; border-radius:4px 4px 0 0; background:rgba(95,134,168,0.24); }
+.brand-hero-bars span:nth-child(1) { height:30px; }
+.brand-hero-bars span:nth-child(2) { height:48px; }
+.brand-hero-bars span:nth-child(3) { height:38px; }
+.brand-hero-bars span:nth-child(4) { height:62px; background:rgba(47,111,165,0.28); }
+.brand-hero-line { position:absolute; right:2rem; top:3rem; width:112px; height:54px; }
+.brand-hero-line svg { width:100%; height:100%; display:block; }
+.brand-hero-cross { position:absolute; right:2.1rem; bottom:2.1rem; width:22px; height:22px; border-radius:7px; background:rgba(255,255,255,0.74); border:1px solid rgba(95,134,168,0.2); }
+.brand-hero-cross::before, .brand-hero-cross::after { content:""; position:absolute; background:rgba(47,111,165,0.42); border-radius:999px; left:50%; top:50%; transform:translate(-50%, -50%); }
+.brand-hero-cross::before { width:12px; height:2px; }
+.brand-hero-cross::after { width:2px; height:12px; }
+.brand-hero-mascot-wrap { position:relative; z-index:2; width:168px; max-width:56%; min-height:150px; display:flex; align-items:flex-end; justify-content:center; border-radius:18px; background:linear-gradient(180deg, rgba(255,255,255,0.42), rgba(255,255,255,0.18)); box-shadow:0 10px 24px rgba(47,111,165,0.08); }
+.brand-hero-mascot { width:148px; max-width:90%; height:auto; object-fit:contain; mix-blend-mode:multiply; filter:drop-shadow(0 8px 14px rgba(31,42,55,0.12)); }
+.brand-hero-footer { display:grid; gap:0.52rem; }
+.brand-hero-chips { display:flex; justify-content:center; gap:0.44rem; flex-wrap:nowrap; }
+.brand-hero-chip { min-width:78px; text-align:center; color:#36566F; background:#EEF3F7; border:1px solid #E3EAF2; border-radius:9px; padding:0.42rem 0.52rem; font-size:0.76rem; font-weight:650; line-height:1; }
+.brand-hero-caption { color:#6B7A8C; text-align:center; font-size:0.78rem; line-height:1.4; }
+.home-feature-band { border-top:1px solid #E1E5EA; padding:2rem 0 0.7rem 0; margin-top:0.4rem; }
+.home-section-head { display:flex; justify-content:space-between; gap:1rem; align-items:flex-end; margin-bottom:1rem; }
+.home-section-title { font-size:1rem; color:var(--qiyan-text); font-weight:740; }
+.home-section-note { color:var(--qiyan-muted); font-size:0.88rem; }
+.home-feature-grid { display:grid; grid-template-columns:repeat(4, minmax(0, 1fr)); gap:0.78rem; }
+.home-feature-card { border:1px solid #DDE3EA; background:rgba(255,255,255,0.68); border-radius:8px; padding:0.95rem; min-height:132px; }
+.home-feature-title { color:#1B2E42; font-weight:720; font-size:0.94rem; margin-bottom:0.48rem; }
+.home-feature-copy { color:#5E6B78; font-size:0.86rem; line-height:1.55; }
+.home-closing { color:#5E6B78; font-size:0.9rem; margin-top:1.1rem; padding-bottom:0.7rem; }
+h1 { font-size:1.45rem !important; font-weight:760 !important; color:var(--qiyan-text); letter-spacing:0; }
+h2 { font-size:1.12rem !important; font-weight:720 !important; color:var(--qiyan-text); margin-top:0.95rem !important; }
+h3 { font-size:1rem !important; font-weight:700 !important; color:var(--qiyan-text); }
+p, li, label, span { letter-spacing:0 !important; }
+.app-shell { display:grid; gap:0.68rem; }
+.app-header, .workbench-panel, .privacy-notice, .workflow-card {
+    border:1px solid var(--qiyan-border); background:var(--qiyan-card); border-radius:var(--qiyan-radius); box-shadow:none;
+}
+.workflow-shell { margin-top:1.1rem; padding-top:0.75rem; border-top:1px solid #E1E5EA; }
+.app-header { display:flex; align-items:center; justify-content:space-between; gap:1rem; padding:0.58rem 0.72rem; }
+.brand-lockup { display:flex; align-items:center; gap:0.68rem; min-width:0; }
+.brand-mark { width:46px; height:46px; border-radius:12px; overflow:hidden; flex:0 0 auto; border:1px solid var(--qiyan-border); background:var(--qiyan-card-soft); display:flex; align-items:center; justify-content:center; }
+.brand-mark .mascot-logo { width:56px; height:56px; object-fit:cover; display:block; }
+.mascot-fallback { width:100%; min-height:46px; display:flex; align-items:center; justify-content:center; text-align:center; color:var(--qiyan-accent); font-size:0.68rem; line-height:1.2; font-weight:700; }
+.brand-name { color:var(--qiyan-text); font-size:1.08rem; line-height:1.2; font-weight:760; }
+.brand-en { color:var(--qiyan-muted); font-size:0.78rem; margin-top:0.1rem; }
+.brand-position { color:var(--qiyan-muted); font-size:0.78rem; margin-top:0.14rem; }
+.status-strip { display:flex; align-items:center; justify-content:flex-end; gap:0.7rem; flex-wrap:wrap; }
+.status-compact { display:flex; align-items:baseline; gap:0.35rem; color:var(--qiyan-muted); font-size:0.8rem; white-space:nowrap; }
+.status-compact strong { color:var(--qiyan-text); font-size:0.84rem; font-weight:700; }
+.workflow-header-actions { display:flex; align-items:center; gap:0.55rem; flex-wrap:wrap; }
+.workflow-home-link { display:inline-flex; align-items:center; justify-content:center; min-height:34px; border:1px solid #C9D3DE; border-radius:9px; color:#28465F !important; background:#FFFFFF; padding:0.28rem 0.62rem; text-decoration:none !important; font-size:0.82rem; font-weight:650; }
+.workflow-home-link:hover { border-color:#9FB0BF; color:#172638 !important; }
+.workbench-panel { padding:0.72rem 0.8rem; }
+.workbench-panel-head { display:flex; justify-content:space-between; gap:1rem; align-items:flex-start; border-bottom:1px solid #E5E9EE; padding-bottom:0.52rem; margin-bottom:0.58rem; }
+.workbench-title { color:var(--qiyan-text); font-size:1.05rem; font-weight:740; }
+.workbench-desc { color:var(--qiyan-muted); font-size:0.82rem; line-height:1.42; margin-top:0.16rem; }
+.workbench-progress { color:var(--qiyan-accent-hover); background:var(--qiyan-accent-soft); border:1px solid var(--qiyan-border); border-radius:8px; padding:0.38rem 0.55rem; font-size:0.82rem; font-weight:700; white-space:nowrap; }
+.workbench-meta { display:grid; grid-template-columns:1fr 1fr; gap:0.62rem; }
+.meta-cell { border:1px solid #E2E6EB; background:var(--qiyan-card-soft); border-radius:8px; padding:0.5rem 0.62rem; }
+.meta-label { color:var(--qiyan-muted); font-size:0.76rem; margin-bottom:0.18rem; }
+.meta-value { color:var(--qiyan-text); font-size:0.9rem; font-weight:700; }
+.privacy-notice { display:flex; gap:0.52rem; align-items:flex-start; padding:0.4rem 0.58rem; background:rgba(250,246,234,0.62); border-color:#E3DAC9; color:#5E5548; font-size:0.76rem; line-height:1.34; }
+.privacy-icon { width:1.35rem; height:1.35rem; border-radius:7px; background:#FFFFFF; border:1px solid #E3DAC9; display:flex; align-items:center; justify-content:center; color:#5E5548; font-size:0.74rem; font-weight:740; flex:0 0 auto; }
+.workflow-card { padding:0.54rem 0.68rem; }
+.workflow-head { display:flex; justify-content:space-between; gap:1rem; align-items:flex-end; margin-bottom:0.42rem; }
+.workflow-title { color:var(--qiyan-text); font-weight:720; font-size:0.9rem; }
+.workflow-meta { color:var(--qiyan-muted); font-size:0.76rem; }
+.stepper { display:flex; flex-direction:row; flex-wrap:nowrap; gap:0.36rem; margin:0.42rem 0 0.5rem 0; overflow-x:auto; overflow-y:hidden; max-width:100%; padding:0.05rem 0 0.4rem 0; }
+.step-chip { display:inline-flex; align-items:center; justify-content:center; white-space:nowrap; min-width:fit-content; height:30px; padding:0 0.62rem; border-radius:7px; border:1px solid var(--qiyan-border); background:var(--qiyan-bg); color:var(--qiyan-muted) !important; font-size:0.78rem; font-weight:620; line-height:1; text-decoration:none !important; }
+.step-chip.done { color:var(--qiyan-accent-hover) !important; background:var(--qiyan-accent-soft); }
+.step-chip.done::before { content:"✓"; font-weight:800; margin-right:0.2rem; }
+.step-chip.active { color:#FFFFFF !important; background:var(--qiyan-accent); border-color:var(--qiyan-accent); }
+.step-chip.skipped { color:var(--qiyan-muted) !important; background:#F2F3F2; }
+.step-chip.disabled { pointer-events:none; opacity:0.56; }
+.main-progress-track { width:100%; height:5px; background:#E6EAEE; border-radius:999px; overflow:hidden; }
+.main-progress-fill { height:5px; background:var(--qiyan-accent); border-radius:999px; }
+.step-section-header { margin-top:0.05rem; margin-bottom:0.85rem; padding:0.15rem 0 0.5rem 0; border-bottom:1px solid #E5E9EE; }
+.step-title { font-size:1.16rem; font-weight:720; color:var(--qiyan-text); margin-bottom:0.3rem; line-height:1.25; }
+.step-desc { font-size:0.88rem; color:var(--qiyan-muted); line-height:1.5; }
+.guide-card, .product-note, .method-tip, .compact-info { border:1px solid #E2E6EB; background:#FCFCFA; color:#334155; border-radius:8px; padding:0.48rem 0.66rem; margin:0.45rem 0 0.75rem 0; font-size:0.88rem; line-height:1.45; }
+.method-tip { background:var(--qiyan-accent-soft); border-color:#D2DCE5; }
+.chart-card-title { color:var(--qiyan-text); font-size:1rem; font-weight:740; margin-bottom:0.18rem; }
+.chart-card-copy { color:var(--qiyan-muted); font-size:0.84rem; line-height:1.45; margin-bottom:0.65rem; }
+.chart-card-note { color:var(--qiyan-muted); font-size:0.78rem; line-height:1.4; margin-top:0.4rem; }
+div[data-testid="stMetric"] { background:#FFFFFF; border:1px solid var(--qiyan-border); padding:0.72rem 0.82rem; border-radius:9px; box-shadow:none; }
+div[data-testid="stMetric"] label { color:var(--qiyan-muted) !important; font-size:0.76rem !important; }
+div[data-testid="stMetricValue"] { font-size:1.04rem !important; color:var(--qiyan-text) !important; font-weight:720 !important; }
+div[data-testid="stAlert"] { border-radius:9px !important; border-color:var(--qiyan-border) !important; padding:0.56rem 0.7rem !important; }
+div.stButton > button, div.stDownloadButton > button { height:42px !important; min-height:42px !important; border-radius:8px !important; border-color:#CBD4DE !important; background:#FFFFFF !important; color:var(--qiyan-text) !important; box-shadow:none !important; font-size:0.9rem !important; font-weight:620 !important; margin:0 !important; display:flex !important; align-items:center !important; justify-content:center !important; }
+div.stButton > button[kind="primary"], div.stDownloadButton > button[kind="primary"] { background:var(--qiyan-accent) !important; border-color:var(--qiyan-accent) !important; color:#FFFFFF !important; }
+div.stButton > button[kind="primary"]:hover, div.stDownloadButton > button[kind="primary"]:hover { background:var(--qiyan-accent-hover) !important; border-color:var(--qiyan-accent-hover) !important; }
+.home-actions div.stButton > button { height:46px !important; min-height:46px !important; border-radius:12px !important; padding:0 1.25rem !important; }
+div[data-testid="stProgress"] > div > div > div > div { background-color:var(--qiyan-accent) !important; }
+input[type="checkbox"]:checked { accent-color:var(--qiyan-accent) !important; }
+@media (max-height: 780px) and (min-width: 1081px) {
+    .block-container:has(.auth-page-marker) { padding-top:0.55rem; padding-bottom:0.55rem; }
+    .auth-brand-lockup { margin-bottom:0.82rem; }
+    .auth-title { font-size:2.65rem !important; margin-bottom:0.46rem !important; }
+    .auth-description { margin-bottom:0.62rem; }
+    .auth-feature-grid { margin-bottom:0.55rem; }
+    .auth-guide-module { padding-top:0.58rem; padding-bottom:0.58rem; }
+    .auth-guide-step, .auth-guide-step:last-child { min-height:40px; }
+    div.st-key-auth_card { padding-top:2.05rem !important; padding-bottom:1.95rem !important; }
+    .auth-card-brand { margin-bottom:1rem; }
+    .auth-card-footer { margin-top:1.25rem; padding-top:0.8rem; }
+}
+@media (max-width: 1080px) {
+    .stApp:has(.auth-page-marker) { overflow:auto; }
+    .block-container:has(.auth-page-marker) { height:auto; min-height:100vh; padding:0.8rem 1rem 1.5rem !important; overflow:visible; }
+    div.st-key-auth_page_root, div.st-key-auth_page_root > div { height:auto; min-height:100vh; overflow:visible; }
+    div.st-key-auth_page_root div[data-testid="stHorizontalBlock"]:has(.auth-brand-panel) {
+        display:flex !important; width:100%; height:auto; min-height:100vh; gap:1rem;
+        padding:0; flex-direction:column; justify-content:center;
+    }
+    div.st-key-auth_page_root div[data-testid="stHorizontalBlock"]:has(.auth-brand-panel) > div[data-testid="stColumn"] {
+        width:100% !important; flex:1 1 100% !important;
+    }
+    .auth-brand-panel { min-height:unset; padding:1.45rem 0.25rem 1.2rem; max-width:none; }
+    .auth-brand-lockup { margin-bottom:1.15rem; }
+    .auth-title { font-size:clamp(2.2rem, 5.2vw, 2.8rem) !important; letter-spacing:0 !important; }
+    .auth-description { margin-bottom:1.1rem; }
+    .auth-feature-grid { margin-bottom:1.05rem; }
+    div.st-key-auth_card { width:100%; max-width:500px; margin:0 auto; padding:1.45rem 1.25rem 1.55rem !important; }
+    .app-header, .workbench-panel-head { flex-direction:column; align-items:flex-start; }
+    .status-strip { justify-content:flex-start; }
+    .home-nav { align-items:flex-start; }
+    .home-hero { grid-template-columns:1fr; gap:1.2rem; padding-top:1.55rem; }
+    .home-title { font-size:44px !important; }
+    .home-visual { min-height:360px; }
+    .brand-hero-card { width:min(360px, 100%); min-height:390px; }
+    .brand-hero-visual { min-height:220px; }
+    .brand-hero-mascot-wrap { width:150px; min-height:132px; }
+    .brand-hero-mascot { width:132px; }
+    .home-feature-grid { grid-template-columns:repeat(2, minmax(0, 1fr)); }
+}
+@media (max-width: 560px) {
+    .auth-feature-grid { grid-template-columns:1fr; }
+    .auth-guide-module { padding:0.82rem 0.7rem; }
+    .auth-guide-steps { grid-template-columns:1fr; }
+    .auth-guide-step, .auth-guide-step:nth-child(4), .auth-guide-step:last-child { grid-column:auto; grid-template-columns:31px 30px minmax(0, 1fr); gap:0.38rem; padding:0.35rem 0.3rem; }
+    .auth-logo { width:62px; height:62px; }
+    .auth-logo-img { width:64px; height:64px; }
+    .auth-name-cn { font-size:1.32rem; }
+    .workbench-meta { grid-template-columns:1fr; }
+    .home-feature-grid { grid-template-columns:1fr; }
+    .home-section-head { display:block; }
+    .home-title { font-size:40px !important; }
+    .home-lead { font-size:0.96rem; }
 }
 </style>
         """,
@@ -496,7 +1280,14 @@ input[type="checkbox"]:checked {
 
 def init_session_state():
     defaults = {
+        "page_mode": "home",
         "uploaded_filename": None,
+        "safe_storage_filename": None,
+        "selected_sheet_name": None,
+        "source_encoding": None,
+        "active_platform_task_id": None,
+        "last_training_signature": None,
+        "external_event_recorded": False,
         "uploaded_files_data": [],
         "task_mode": "quick",
         "task_locked": False,
@@ -581,6 +1372,8 @@ def init_session_state():
         "current_task_type": None,
         "last_config": None,
         "training_time": 0,
+        "auto_save_trained_model": True,
+        "saved_model_id": None,
         "topk_retrain_result": None,
         "topk_compare_df": None,
         "topk_search_result_df": None,
@@ -663,6 +1456,58 @@ def render_dataframe(df, key=None, height=320, hide_index=False):
         st.dataframe(df, use_container_width=True, height=height, hide_index=hide_index, key=key)
     except TypeError:
         st.dataframe(df, height=height, hide_index=hide_index, key=key)
+
+
+def polish_plotly_figure(fig, title=None, height=420, narrow=False):
+    if fig is None:
+        return None
+    try:
+        fig.update_layout(
+            template="plotly_white",
+            paper_bgcolor="rgba(0,0,0,0)",
+            plot_bgcolor="#FFFFFF",
+            font=dict(color="#1F2A37", size=13),
+            title=dict(text=title or getattr(fig.layout.title, "text", None), font=dict(size=16, color="#1F2A37"), x=0.02),
+            margin=dict(l=62, r=36, t=58, b=62),
+            height=height,
+            legend=dict(orientation="h", yanchor="bottom", y=1.02, xanchor="right", x=1),
+        )
+        fig.update_xaxes(gridcolor="rgba(102,112,133,0.16)", zerolinecolor="rgba(102,112,133,0.22)")
+        fig.update_yaxes(gridcolor="rgba(102,112,133,0.16)", zerolinecolor="rgba(102,112,133,0.22)")
+        for idx, trace in enumerate(fig.data):
+            trace_name = getattr(trace, "name", None)
+            color = color_for_trace(trace_name, idx)
+            if hasattr(trace, "line") and trace.line is not None and not getattr(trace.line, "color", None):
+                trace.line.color = color
+            if hasattr(trace, "marker") and trace.marker is not None and not getattr(trace.marker, "color", None):
+                trace.marker.color = color
+            trace_label = str(trace_name or "")
+            if "reference" in trace_label.lower() or "random" in trace_label.lower() or "参考线" in trace_label:
+                if hasattr(trace, "line") and trace.line is not None:
+                    trace.line.color = BASELINE_COLOR
+                    trace.line.dash = "dash"
+    except Exception:
+        pass
+    return fig
+
+
+def render_plotly_chart_card(fig, title, description, key, note=None, narrow=False, height=420):
+    if fig is None:
+        return
+    container = st.container(border=True)
+    with container:
+        st.markdown(f'<div class="chart-card-title">{title}</div>', unsafe_allow_html=True)
+        if description:
+            st.markdown(f'<div class="chart-card-copy">{description}</div>', unsafe_allow_html=True)
+        fig = polish_plotly_figure(fig, title=title, height=height, narrow=narrow)
+        if narrow:
+            left, center, right = st.columns([0.16, 0.68, 0.16])
+            with center:
+                st.plotly_chart(fig, use_container_width=True, key=key, config={"displayModeBar": False})
+        else:
+            st.plotly_chart(fig, use_container_width=True, key=key, config={"displayModeBar": False})
+        if note:
+            st.markdown(f'<div class="chart-card-note">{note}</div>', unsafe_allow_html=True)
 
 
 def render_data_editor(df, key, height=360):
@@ -972,6 +1817,41 @@ def prepare_classification_target(df, target_col, positive_class=None, encoded_c
     out = df.copy()
     out[encoded_col] = encoded
     return out, encoded_col, positive, message
+
+
+def original_binary_label_map():
+    df = st.session_state.get("raw_df")
+    target = st.session_state.get("original_target_column")
+    positive = st.session_state.get("positive_class")
+    if df is None or not target or target not in df.columns or positive is None:
+        return {}
+    labels = df[target].dropna().unique().tolist()
+    if len(labels) != 2 or positive not in labels:
+        return {}
+    negative = next(value for value in labels if value != positive)
+    return {0: str(negative), 1: str(positive)}
+
+
+def restore_original_class_labels(artifact):
+    label_map = original_binary_label_map()
+    if not label_map or not artifact:
+        return artifact
+    for result_key in ["result_df", "train_result_df"]:
+        result = artifact.get(result_key)
+        if result is not None:
+            result = result.copy()
+            if "y_true" in result.columns:
+                result["真实标签"] = result["y_true"].map(label_map)
+            if "y_pred" in result.columns:
+                result["预测标签"] = result["y_pred"].map(label_map)
+            artifact[result_key] = result
+    cm = artifact.get("confusion_matrix_df")
+    if cm is not None and cm.shape == (2, 2):
+        cm = cm.copy()
+        cm.index = [f"真实_{label_map.get(idx, idx)}" for idx in range(len(cm.index))]
+        cm.columns = [f"预测_{label_map.get(idx, idx)}" for idx in range(len(cm.columns))]
+        artifact["confusion_matrix_df"] = cm
+    return artifact
 
 
 def reset_model_outputs():
@@ -1410,6 +2290,179 @@ def report_meta(path, figure_paths=None):
     }
 
 
+def persist_training_dataframe_for_job(df, user_id, job_prefix="training"):
+    temp_job_id = f"{job_prefix}_{int(time.time())}_{os.getpid()}"
+    folder = Path(storage_service.build_job_output_dir(user_id=user_id, job_id=temp_job_id)["local_path"])
+    folder.mkdir(parents=True, exist_ok=True)
+    path = folder / "input_df.joblib"
+    joblib.dump(df, path)
+    return str(path)
+
+
+def create_training_job_from_session(
+    df,
+    selected_features,
+    target_col,
+    model_task_type,
+    selected_model_names,
+    test_size,
+    mode,
+    **extra_config,
+):
+    user = current_user()
+    user_id = user.get("id")
+    if not user_id:
+        raise ValueError("请先登录后再提交训练任务。")
+    input_path = persist_training_dataframe_for_job(df, user_id)
+    config = {
+        "mode": mode,
+        "feature_columns": list(selected_features or []),
+        "target_column": target_col,
+        "model_task_type": model_task_type,
+        "model_names": list(selected_model_names or []),
+        "test_size": float(test_size),
+        "auto_save_model": bool(st.session_state.get("auto_save_trained_model", True)),
+        "platform_task_id": current_task_id(),
+        "original_filename": st.session_state.get("uploaded_filename"),
+        "selected_sheet_name": st.session_state.get("selected_sheet_name"),
+        "positive_label": st.session_state.get("positive_class") or st.session_state.get("omics_lasso_positive_class"),
+        "label_mapping": original_binary_label_map(),
+        "preprocessing_summary": st.session_state.get("preprocessing_summary"),
+        "task_name": task_mode_label(),
+        "feature_selection_config": {
+            "selected_features": list(selected_features or []),
+            "final_feature_columns": st.session_state.get("final_feature_columns") or list(selected_features or []),
+            "candidate_features": st.session_state.get("candidate_features") or [],
+        },
+    }
+    config.update(extra_config)
+    job = cloud_jobs.create_training_job(user_id=user_id, input_file_path=input_path, config=config)
+    st.session_state["active_training_job_id"] = job["job_id"]
+    st.session_state["training_completed"] = False
+    st.session_state["has_results"] = False
+    return job
+
+
+def load_training_job_result_into_session(job):
+    result_path = job.get("result_json_path")
+    if not result_path or not os.path.exists(result_path):
+        st.info("训练 job 已完成，但结果摘要文件暂未找到。")
+        return False
+    summary = json.loads(Path(result_path).read_text(encoding="utf-8"))
+    bundle_path = summary.get("result_bundle_path")
+    if not bundle_path or not os.path.exists(bundle_path):
+        st.info("训练 job 已完成，但结果 bundle 暂未找到。")
+        return False
+    bundle = joblib.load(bundle_path)
+    result = bundle["result"]
+    config = bundle.get("config") or {}
+    metrics_df = result.get("model_metrics")
+    best_model_name = summary.get("best_model_name") or result.get("best_model_name")
+    artifacts = result.get("artifacts") or {}
+    best_artifacts = artifacts.get(best_model_name, result.get("best_artifacts", {}))
+    main_fi = result.get("feature_importance_df") if result.get("feature_importance_df") is not None else best_artifacts.get("feature_importance_df")
+    main_fi = normalize_feature_importance_df(main_fi, source_model=best_model_name)
+    figures = {}
+    if best_artifacts.get("confusion_matrix_df") is not None:
+        figures["confusion_matrix"] = plot_confusion_matrix(best_artifacts["confusion_matrix_df"])
+    if main_fi is not None:
+        figures["feature_importance"] = plot_feature_importance(main_fi, 20)
+    if config.get("mode") in {"standard", "standard_modeling", "model_comparison"}:
+        figures["standard_multi_roc"] = plot_multi_model_roc(artifacts, split="test", title="多模型测试集 ROC 曲线对比")
+        figures["standard_multi_cm"] = plot_multi_confusion_matrices(artifacts, title="多模型测试集混淆矩阵对比")
+        figures["standard_metric_bars"] = plot_metric_bars(metrics_df, title="多模型测试集性能对比")
+        st.session_state["standard_modeling_result"] = result
+        st.session_state["standard_split"] = result.get("split")
+    if result.get("feature_selection_result"):
+        st.session_state["feature_selection_result"] = result.get("feature_selection_result")
+        st.session_state["final_feature_selection"] = result.get("final_feature_selection")
+        st.session_state["final_selection_reason"] = result.get("final_selection_reason")
+        st.session_state["final_feature_columns"] = result.get("selected_features") or config.get("feature_columns") or []
+    if result.get("topk_search_result_df") is not None:
+        st.session_state["topk_search_result_df"] = result.get("topk_search_result_df")
+        st.session_state["topk_best_summary"] = result.get("advanced_feature_search")
+    if result.get("topk_selection"):
+        st.session_state["topk_retrain_result"] = result
+    if result.get("sparse_selection_df") is not None:
+        st.session_state["omics_biomarker_table"] = result.get("sparse_selection_df")
+        st.session_state["omics_lasso_features"] = result.get("selected_features") or []
+    if result.get("cm_screening_df") is not None:
+        st.session_state["cm_screening_df"] = result.get("cm_screening_df")
+        st.session_state["cm_candidate_omics_pool"] = result.get("selected_features") or []
+    if result.get("cm_feature_count_results") is not None:
+        st.session_state["cm_feature_count_results"] = result.get("cm_feature_count_results")
+    st.session_state["trained_models"] = result.get("trained_models") or {}
+    st.session_state["failed_models"] = result.get("failed_models", [])
+    st.session_state["model_metrics"] = metrics_df
+    st.session_state["model_results"] = metrics_df
+    st.session_state["training_artifacts"] = artifacts
+    st.session_state["best_model"] = st.session_state["trained_models"].get(best_model_name)
+    st.session_state["best_model_name"] = best_model_name
+    st.session_state["selected_best_model_name"] = best_model_name
+    st.session_state["selected_best_model"] = st.session_state["best_model"]
+    st.session_state["best_model_result"] = summary.get("metrics") or {}
+    st.session_state["metrics"] = best_artifacts.get("metrics") or summary.get("metrics")
+    st.session_state["result_df"] = best_artifacts.get("result_df")
+    st.session_state["confusion_matrix_df"] = best_artifacts.get("confusion_matrix_df")
+    st.session_state["feature_importance_df"] = main_fi
+    st.session_state["feature_columns"] = config.get("feature_columns") or []
+    st.session_state["selected_features"] = config.get("feature_columns") or []
+    st.session_state["train_config"] = config
+    st.session_state["figures_dict"] = figures
+    st.session_state["training_log"] = bundle.get("training_log") or []
+    st.session_state["training_completed"] = True
+    st.session_state["has_results"] = True
+    st.session_state["report_ready"] = True
+    st.session_state["saved_model_id"] = ((summary.get("saved_model") or {}).get("model_id"))
+    st.session_state["active_training_job_id"] = job["job_id"]
+    mark_step_completed("training")
+    return True
+
+
+def render_job_status(job_id, load_training_result=False):
+    if not job_id:
+        return
+    job = cloud_jobs.get_job(job_id)
+    if not job:
+        st.info(f"未找到任务：{job_id}")
+        return
+    c1, c2, c3 = st.columns(3)
+    c1.metric("Job ID", job["job_id"])
+    c2.metric("状态", job["status"])
+    c3.metric("进度", f"{job.get('progress', 0)}%")
+    st.progress(clamp_progress_value((job.get("progress") or 0) / 100))
+    if job.get("error_message") and job["status"] in {"running", "failed"}:
+        st.caption(job["error_message"])
+    if job["status"] == "queued":
+        st.info("任务已入队。请启动 school_worker，页面无需保持打开。")
+    elif job["status"] == "running":
+        st.info("学校服务器 worker 正在执行计算。")
+    elif job["status"] == "success":
+        st.success("任务执行成功。")
+        if job.get("result_json_path") and os.path.exists(job["result_json_path"]):
+            with st.expander("查看任务结果摘要", expanded=False):
+                try:
+                    result_payload = json.loads(Path(job["result_json_path"]).read_text(encoding="utf-8"))
+                    st.json(result_payload)
+                except Exception:
+                    result_payload = {}
+                    st.write(job["result_json_path"])
+            word_path = result_payload.get("word_report_path") or job.get("report_path")
+            excel_path = result_payload.get("excel_report_path")
+            d1, d2 = st.columns(2)
+            if word_path and os.path.exists(word_path):
+                with open(word_path, "rb") as file:
+                    d1.download_button("下载 Word 报告", data=file, file_name=os.path.basename(word_path), mime="application/vnd.openxmlformats-officedocument.wordprocessingml.document", use_container_width=True, key=f"download_word_{job_id}")
+            if excel_path and os.path.exists(excel_path):
+                with open(excel_path, "rb") as file:
+                    d2.download_button("下载 Excel 结果", data=file, file_name=os.path.basename(excel_path), mime="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet", use_container_width=True, key=f"download_excel_{job_id}")
+        if load_training_result and not st.session_state.get("training_completed"):
+            if load_training_job_result_into_session(job):
+                st.rerun()
+    elif job["status"] == "failed":
+        st.error(job.get("error_message") or "任务执行失败。")
+
+
 def parse_topk_candidates(text, max_features):
     values = []
     for part in str(text).replace("，", ",").split(","):
@@ -1447,11 +2500,18 @@ def plot_topk_search_metric(result_df, metrics):
     if result_df is None or result_df.empty:
         return None
     fig = go.Figure()
-    for metric in metrics:
+    for idx, metric in enumerate(metrics):
         if metric not in result_df.columns:
             continue
         grouped = result_df.groupby("top_k", as_index=False)[metric].max().sort_values("top_k")
-        fig.add_trace(go.Scatter(x=grouped["top_k"], y=grouped[metric], mode="lines+markers", name=metric))
+        fig.add_trace(go.Scatter(
+            x=grouped["top_k"],
+            y=grouped[metric],
+            mode="lines+markers",
+            name=metric,
+            line=dict(color=color_for_metric(metric, idx), width=2.3),
+            marker=dict(color=color_for_metric(metric, idx), size=7),
+        ))
     fig.update_layout(
         title="TopK Performance Trend",
         xaxis_title="TopK",
@@ -1474,6 +2534,7 @@ def plot_topk_reduction_delta(delta_df):
         mode="markers",
         name="Delta ROC-AUC",
         text=delta_df["top_k"].astype(str),
+        marker=dict(color=color_for_metric("AUC"), size=8),
     ))
     fig.add_trace(go.Scatter(
         x=delta_df["feature_reduction_ratio"],
@@ -1481,6 +2542,7 @@ def plot_topk_reduction_delta(delta_df):
         mode="markers",
         name="Delta F1",
         text=delta_df["top_k"].astype(str),
+        marker=dict(color=color_for_metric("F1"), size=8),
     ))
     fig.update_layout(
         title="Feature Reduction Ratio vs Performance Change",
@@ -1918,6 +2980,12 @@ def finalize_training_state(result, df, selected_features, target_col, task_type
     criterion = st.session_state.get("best_model_selection_metric") or default_best_model_criterion()
     rec, reason = recommend_best_model(metrics_df, criterion)
     best_model_name = rec.get("model_name") if rec else result.get("best_model_name")
+    if task_type == "分类":
+        result["artifacts"] = {
+            name: restore_original_class_labels(artifact)
+            for name, artifact in (result.get("artifacts") or {}).items()
+        }
+        result["best_artifacts"] = restore_original_class_labels(result.get("best_artifacts", {}))
     best_artifacts = result.get("artifacts", {}).get(best_model_name, result.get("best_artifacts", {}))
 
     st.session_state["trained_models"] = result["trained_models"]
@@ -1938,7 +3006,8 @@ def finalize_training_state(result, df, selected_features, target_col, task_type
         source_model=best_model_name,
     )
     st.session_state["train_config"] = {"model_names": selected_model_names, "task_type": task_type, "test_size": test_size, "speed_mode": speed_mode, "cv_folds": cv_folds, "enable_cv": enable_cv}
-    st.session_state["dataset_info"] = {"filename": st.session_state.get("uploaded_filename"), "sample_count": df.shape[0], "feature_count": len(selected_features), "target": target_col}
+    display_target = st.session_state.get("original_target_column") or target_col
+    st.session_state["dataset_info"] = {"filename": st.session_state.get("uploaded_filename"), "sheet_name": st.session_state.get("selected_sheet_name"), "sample_count": df.shape[0], "feature_count": len(selected_features), "target": display_target}
     st.session_state["task_info"] = {"task_type": task_type, **st.session_state.get("medical_context", {})}
     st.session_state["figures_dict"] = figures
     st.session_state["has_results"] = bool(result.get("trained_models")) and metrics_df is not None and not metrics_df.empty
@@ -1969,6 +3038,7 @@ def finalize_training_state(result, df, selected_features, target_col, task_type
     st.session_state["last_training_shape"] = df.shape
     st.session_state["training_time"] = round(time.time() - start_time, 2)
     apply_best_model_selection(best_model_name, criterion, reason, rec)
+    save_best_model_if_requested()
     mark_step_completed("training")
 
 
@@ -2098,6 +3168,9 @@ def render_result_view_selector(context="main"):
     if not has_labeled_external_result() and "外部验证集" in options:
         options.remove("外部验证集")
     preferred = "测试集 / 验证集"
+    if st.session_state.pop("pending_reset_result_view_split", False):
+        preferred = "自动推荐"
+        st.session_state["result_view_split"] = preferred
     if st.session_state.pop("_prefer_external_result_view", False) and "外部验证集" in options:
         preferred = "外部验证集"
     elif st.session_state.pop("_prefer_default_result_view", False):
@@ -2187,12 +3260,31 @@ def render_split_metrics_and_figures(split, key_prefix):
         return
     y_prob = get_probability_from_result(result_df)
     if cm_df is not None:
-        st.plotly_chart(plot_confusion_matrix(cm_df), use_container_width=True, key=f"{key_prefix}_cm")
+        render_plotly_chart_card(
+            plot_confusion_matrix(cm_df),
+            "混淆矩阵",
+            "混淆矩阵展示不同真实类别被模型预测为各类别的数量。",
+            f"{key_prefix}_cm",
+            narrow=True,
+            height=420,
+        )
     if y_prob is not None and "y_true" in result_df.columns:
         c1, c2 = st.columns(2)
-        c1.plotly_chart(plot_roc_curve_medical(result_df["y_true"], y_prob), use_container_width=True, key=f"{key_prefix}_roc")
-        c2.plotly_chart(plot_pr_curve(result_df["y_true"], y_prob), use_container_width=True, key=f"{key_prefix}_pr")
-        st.plotly_chart(plot_probability_distribution(result_df), use_container_width=True, key=f"{key_prefix}_prob")
+        with c1:
+            render_plotly_chart_card(
+                plot_roc_curve_medical(result_df["y_true"], y_prob),
+                "ROC 曲线",
+                "ROC 曲线用于观察模型区分阳性与阴性样本的能力，AUC 越接近 1 表示区分能力越强。",
+                f"{key_prefix}_roc",
+            )
+        with c2:
+            render_plotly_chart_card(
+                plot_pr_curve(result_df["y_true"], y_prob),
+                "Precision-Recall 曲线",
+                "PR 曲线更关注阳性样本识别表现，适合类别不平衡数据参考。",
+                f"{key_prefix}_pr",
+            )
+        render_plotly_chart_card(plot_probability_distribution(result_df), "预测概率分布", "展示模型输出概率的分布情况，可辅助判断阈值选择是否稳定。", f"{key_prefix}_prob")
 
 
 def render_best_model_selection_panel(location_key="main", show_tables=True):
@@ -2270,7 +3362,7 @@ def clear_analysis_results():
     st.session_state["has_results"] = False
     st.session_state["report_ready"] = False
     st.session_state["external_validation_choice"] = "暂不使用，仅基于当前训练/测试数据生成报告"
-    st.session_state["result_view_split"] = "自动推荐"
+    st.session_state["pending_reset_result_view_split"] = True
     st.session_state["training_completed"] = False
     st.session_state["training_log"] = []
     st.session_state["failed_models"] = []
@@ -2321,6 +3413,10 @@ def set_current_dataframe(df, filename, source_label="原始数据 raw_df"):
         df = normalize_column_names(df)
         existing_report = df.attrs.get("column_cleaning_report")
     st.session_state["uploaded_filename"] = filename
+    st.session_state["selected_sheet_name"] = df.attrs.get("selected_sheet_name")
+    st.session_state["source_encoding"] = df.attrs.get("source_encoding")
+    st.session_state["external_event_recorded"] = False
+    st.session_state["last_training_signature"] = None
     st.session_state["raw_df"] = df
     st.session_state["original_uploaded_df"] = df.copy()
     st.session_state["current_df"] = df.copy()
@@ -2398,7 +3494,7 @@ def estimate_feature_selection_units(n_features, min_features, max_features, cv_
     n_features = int(n_features)
     min_features = int(min_features)
     max_features = min(int(max_features), n_features)
-    cv_folds = max(int(cv_folds), 1)
+    cv_units = max(int(cv_folds or 0), 1)
     rfe_steps = max(max_features - min_features + 1, 0)
     forward_trials = 0
     selected_count = 0
@@ -2407,7 +3503,7 @@ def estimate_feature_selection_units(n_features, min_features, max_features, cv_
         forward_trials += remaining_count
         selected_count += 1
         remaining_count -= 1
-    return max((rfe_steps + forward_trials) * cv_folds, 1), rfe_steps, max(max_features - min_features + 1, 0)
+    return max((rfe_steps + forward_trials) * cv_units, 1), rfe_steps, max(max_features - min_features + 1, 0)
 
 
 def build_feature_selection_progress_callback(progress_bar, stage_bar, status_box, detail_box, log_box, total_units):
@@ -2497,6 +3593,11 @@ def request_scroll_to_top():
     st.session_state["_scroll_token"] = time.time()
 
 
+def request_scroll_to_workflow():
+    st.session_state["_scroll_to_workflow"] = True
+    st.session_state["_scroll_workflow_token"] = time.time()
+
+
 def scroll_to_top_if_needed():
     if not st.session_state.pop("_scroll_to_top", False):
         return
@@ -2541,6 +3642,30 @@ def scroll_to_top_if_needed():
         }}
 
         setTimeout(scrollToTopOnce, 120);
+        </script>
+        """,
+        height=0,
+    )
+
+
+def scroll_to_workflow_if_needed():
+    if not st.session_state.pop("_scroll_to_workflow", False):
+        return
+
+    token = st.session_state.get("_scroll_workflow_token", time.time())
+    components.html(
+        f"""
+        <script>
+        const token = "{token}";
+        setTimeout(function() {{
+            try {{
+                const doc = window.parent.document;
+                const anchor = doc.getElementById("workflow-anchor");
+                if (anchor) {{
+                    anchor.scrollIntoView({{ block: "start", behavior: "smooth" }});
+                }}
+            }} catch(e) {{}}
+        }}, 140);
         </script>
         """,
         height=0,
@@ -2592,6 +3717,30 @@ def handle_step_query_param():
         return
     if target_idx != st.session_state.get("current_step_idx"):
         go_to_step(target_idx)
+
+
+def handle_page_query_param():
+    try:
+        raw = st.query_params.get("page_mode")
+    except Exception:
+        raw = None
+    if raw is None:
+        return
+    mode = raw[0] if isinstance(raw, list) else raw
+    if mode in {"home", "workflow"}:
+        st.session_state["page_mode"] = mode
+        try:
+            st.query_params.clear()
+        except Exception:
+            pass
+
+
+def enter_workflow():
+    st.session_state["page_mode"] = "workflow"
+
+
+def return_home():
+    st.session_state["page_mode"] = "home"
 
 
 def mark_step_completed(step_id):
@@ -2835,6 +3984,91 @@ def render_main_progress_bar():
     )
 
 
+def render_workflow_overview():
+    steps = active_steps()
+    if not steps:
+        return
+    idx = normalize_current_step_idx(steps)
+    total = len(steps)
+    progress = stepped_progress_value(idx + 1, total)
+    percent = int(round(progress * 100))
+    chips = ['<div class="stepper">']
+    for step_idx, step in enumerate(steps):
+        prefix = f"{step_idx + 1}"
+        state_class = ""
+        if step_idx == idx:
+            state_class = " active"
+        elif step["id"] in st.session_state["completed_steps"]:
+            state_class = " done"
+        elif step["id"] in st.session_state["skipped_steps"]:
+            state_class = " skipped"
+        can_go, _ = can_jump_to(step_idx)
+        disabled_class = "" if can_go else " disabled"
+        href = f"?step_idx={step_idx}" if can_go and step_idx != idx else "#"
+        chips.append(f'<a class="step-chip{state_class}{disabled_class}" href="{href}">{prefix} {step_short_label(step)}</a>')
+    chips.append("</div>")
+    st.markdown(
+        f"""
+<div class="workflow-card">
+  <div class="workflow-head">
+    <div>
+      <div class="workflow-title">建模流程</div>
+      <div class="workflow-meta">按医学数据分析流程逐步完成配置、训练、验证与导出。</div>
+    </div>
+    <div class="workflow-meta">当前进度 {idx + 1} / {total} · {percent}%</div>
+  </div>
+  {"".join(chips)}
+  <div class="main-progress-track">
+    <div class="main-progress-fill" style="width:{percent}%;"></div>
+  </div>
+</div>
+        """,
+        unsafe_allow_html=True,
+    )
+
+
+def metric_from_row(row, aliases):
+    for name in aliases:
+        if name in row and pd.notna(row.get(name)):
+            return row.get(name)
+    return np.nan
+
+
+def format_metric_value(value):
+    if pd.isna(value):
+        return "N/A"
+    if isinstance(value, (int, np.integer)) and not isinstance(value, bool):
+        return str(value)
+    try:
+        return f"{float(value):.3f}"
+    except (TypeError, ValueError):
+        return str(value)
+
+
+def render_dashboard_metric_cards(metrics_df=None, metrics=None, key_prefix="dashboard"):
+    row = {}
+    if metrics:
+        row.update(metrics)
+    if metrics_df is not None and not metrics_df.empty:
+        best_name = st.session_state.get("best_model_name")
+        work = metrics_df
+        if best_name and "model_name" in work.columns and (work["model_name"] == best_name).any():
+            row.update(work[work["model_name"] == best_name].iloc[0].to_dict())
+        else:
+            row.update(work.iloc[0].to_dict())
+    specs = [
+        ("AUROC", ["ROC-AUC", "AUC", "test_auc", "test_AUC", "valid_auc", "external_auc"]),
+        ("AUPRC", ["AUPRC", "test_auprc", "test_AUPRC"]),
+        ("Accuracy", ["Accuracy", "ACC", "test_ACC", "test_accuracy"]),
+        ("F1", ["F1", "F1-score", "test_F1", "test_f1"]),
+        ("Sensitivity", ["Sensitivity", "Recall", "Sen", "test_Sen", "test_sen"]),
+        ("Specificity", ["Specificity", "Spe", "test_Spe", "test_spe"]),
+    ]
+    cols = st.columns(6)
+    for col, (label, aliases) in zip(cols, specs):
+        col.metric(label, format_metric_value(metric_from_row(row, aliases)))
+
+
 STEP_HELP_TEXT = {
     "omics_lasso": "用于从大量蛋白或代谢物中筛出少量与结局最相关的候选标志物。LASSO 倾向于得到更少特征，Elastic Net 在特征相关性较强时更稳定。",
     "omics_training": "候选模型训练会在已经筛选出的标志物上比较多种算法，避免直接把全部高维特征放入模型造成明显过拟合。",
@@ -2875,76 +4109,6 @@ def render_step_help_and_tip(step_id):
         st.markdown(f'<div class="method-tip">{tip}</div>', unsafe_allow_html=True)
 
 
-def render_sidebar_progress():
-    steps = active_steps()
-    idx = normalize_current_step_idx(steps)
-    total_steps = max(len(steps), 1)
-    progress_value = stepped_progress_value(idx + 1, total_steps)
-    task_cfg = TASK_MODES.get(st.session_state.get("task_mode", "quick"), TASK_MODES["quick"])
-    current_step_id = steps[idx]["id"] if steps else None
-    st.sidebar.markdown(
-        f"""
-<div class="sidebar-brand">
-  <div class="sidebar-brand-title">{APP_NAME}</div>
-  <div class="sidebar-brand-subtitle">{APP_ENGLISH_NAME}</div>
-  <div class="sidebar-brand-subtitle">{APP_SUBTITLE}</div>
-</div>
-<div class="sidebar-task-label">当前任务</div>
-<div class="sidebar-task-name">{task_cfg['name']}</div>
-        """,
-        unsafe_allow_html=True,
-    )
-    st.sidebar.progress(progress_value)
-    ids = active_step_ids()
-    for phase_idx, (phase_name, phase_steps) in enumerate(PHASES, start=1):
-        visible = [step_id for step_id in phase_steps if step_id in ids]
-        if not visible:
-            continue
-        phase_done = all(step_id in st.session_state["completed_steps"] or step_id in st.session_state["skipped_steps"] for step_id in visible)
-        phase_active = current_step_id in visible
-        phase_status = "已完成" if phase_done else ("进行中" if phase_active else "未开始")
-        active_class = " active" if phase_active else ""
-        st.sidebar.markdown(
-            f"""
-<div class="sidebar-phase{active_class}">
-  <div class="sidebar-phase-header">
-    <span class="sidebar-phase-no">{phase_idx:02d}</span>
-    <span class="sidebar-phase-title">{phase_name}</span>
-    <span class="sidebar-phase-status">{phase_status}</span>
-  </div>
-</div>
-            """,
-            unsafe_allow_html=True,
-        )
-        if phase_active:
-            for step_id in visible:
-                i = active_step_index_by_id(step_id)
-                step = STEP_BY_ID[step_id]
-                if step["id"] in st.session_state.get("step_errors", {}):
-                    icon = "!"
-                elif i == idx:
-                    icon = "●"
-                elif step["id"] in st.session_state["completed_steps"]:
-                    icon = "✓"
-                elif step["id"] in st.session_state["skipped_steps"]:
-                    icon = "↷"
-                else:
-                    icon = "○"
-                if i == idx:
-                    st.sidebar.markdown(
-                        f"""
-<div class="sidebar-step-row active">
-  <span class="sidebar-dot active"></span>
-  <span>{step['title']}</span>
-</div>
-                        """,
-                        unsafe_allow_html=True,
-                    )
-                    continue
-                if st.sidebar.button(f"{icon} {step['title']}", key=f"sidebar_step_{step['id']}", use_container_width=True):
-                    jump_to_step(i)
-
-
 def render_step_footer(
     show_prev=True,
     show_save=True,
@@ -2952,23 +4116,26 @@ def render_step_footer(
     show_restart=True,
     next_disabled=False,
 ):
-    st.markdown('<div class="wizard-footer bottom-action-row"></div>', unsafe_allow_html=True)
-    col1, spacer, col2, col3, col4 = st.columns([1.2, 4.2, 1.4, 1.4, 1.8])
     is_first = st.session_state["current_step_idx"] == 0
     is_last = st.session_state["current_step_idx"] == len(active_steps()) - 1
-    with col1:
-        st.button("上一步", key="wizard_prev", on_click=go_prev, disabled=(not show_prev) or is_first, use_container_width=True)
-    with spacer:
-        if current_step().get("optional"):
-            st.button("跳过此步", key="wizard_skip", on_click=skip_step, use_container_width=True)
-    with col2:
-        st.button("保存并继续", key="wizard_save_next", on_click=go_next, disabled=not show_save, use_container_width=True)
-    with col3:
-        st.button("下一步", key="wizard_next", on_click=go_next, disabled=(not show_next) or next_disabled or is_last, type="primary", use_container_width=True)
-    with col4:
-        st.markdown('<div class="danger-button">', unsafe_allow_html=True)
-        st.button("重新开始分析", key="wizard_reset", on_click=reset_analysis, disabled=not show_restart, use_container_width=True)
-        st.markdown('</div>', unsafe_allow_html=True)
+    try:
+        action_container = st.container(border=True)
+    except TypeError:
+        action_container = st.container()
+    with action_container:
+        col1, col2, col3, col4, _ = st.columns([1, 1, 1, 1.12, 1.6], gap="small")
+        with col1:
+            if st.button("上一步", key="action_prev", disabled=(not show_prev) or is_first, use_container_width=True):
+                go_prev()
+        with col2:
+            if st.button("保存并继续", key="action_save", disabled=not show_save, use_container_width=True):
+                go_next()
+        with col3:
+            if st.button("下一步", key="action_next", disabled=(not show_next) or next_disabled or is_last, type="primary", use_container_width=True):
+                go_next()
+        with col4:
+            if st.button("重新开始分析", key="action_reset", disabled=not show_restart, use_container_width=True):
+                reset_analysis()
 
 
 def render_bottom_navigation():
@@ -3002,31 +4169,199 @@ def summary_values(df, target_col=None):
     return df.shape[0], max(df.shape[1] - 1, 0), missing_rate, positive_rate
 
 
+def render_home_page():
+    features = [
+        ("面向医学科研数据", "支持临床表格、组学特征、二分类结局等常见场景。"),
+        ("建模流程清晰", "从数据上传到模型评估按步骤推进，降低非机器学习用户的理解成本。"),
+        ("结果可解释可导出", "输出 ROC、PR、混淆矩阵、特征重要性与 Word 报告。"),
+    ]
+
+    nav_brand, nav_spacer = st.columns([1.4, 2.1])
+    with nav_brand:
+        st.markdown(
+            f"""
+<div class="home-brand">
+  <div class="home-brand-mark">{mascot_img_html("home-brand-logo")}</div>
+  <div>{APP_NAME}</div>
+</div>
+            """,
+            unsafe_allow_html=True,
+        )
+    with nav_spacer:
+        st.markdown('<div class="home-nav-spacer"></div>', unsafe_allow_html=True)
+
+    left, right = st.columns([1.08, 0.92], gap="large")
+    with left:
+        st.markdown(
+            f"""
+<section class="home-hero">
+  <div>
+    <div class="home-kicker">医学科研数据建模平台</div>
+    <h1 class="home-title">医学数据智能建模与验证平台</h1>
+    <div class="home-en">{APP_NAME}｜{APP_ENGLISH_NAME}</div>
+    <div class="home-lead">面向临床数据、组学数据与科研 Excel 的机器学习建模工具。</div>
+    <div class="home-soft-copy">上传数据后，系统可完成数据质控、特征筛选、多模型训练、模型比较、外部验证与报告导出，帮助医学科研用户更高效地完成建模分析。</div>
+  </div>
+</section>
+            """,
+            unsafe_allow_html=True,
+        )
+        action_primary, action_secondary = st.columns([0.32, 0.68])
+        with action_primary:
+            if st.button("开始建模", key="home_start", type="primary", use_container_width=True):
+                st.session_state["page_mode"] = "workflow"
+                st.rerun()
+        with action_secondary:
+            st.empty()
+
+    with right:
+        st.markdown(
+            f"""
+<div class="home-visual" aria-hidden="true">
+  <div class="brand-hero-card">
+    <div class="brand-hero-badge">AI-assisted Medical Modeling</div>
+    <div class="brand-hero-visual">
+      <div class="brand-hero-panel">
+        <div class="brand-hero-grid"></div>
+        <div class="brand-hero-axis"></div>
+        <div class="brand-hero-bars"><span></span><span></span><span></span><span></span></div>
+        <div class="brand-hero-line">
+          <svg viewBox="0 0 120 58" fill="none" aria-hidden="true">
+            <path d="M5 43 C25 34, 33 38, 48 24 C62 11, 73 19, 86 12 C99 5, 108 12, 116 9" stroke="rgba(47,111,165,0.32)" stroke-width="2.2" stroke-linecap="round"/>
+            <circle cx="48" cy="24" r="3" fill="rgba(47,111,165,0.36)"/>
+            <circle cx="86" cy="12" r="3" fill="rgba(47,111,165,0.36)"/>
+          </svg>
+        </div>
+        <div class="brand-hero-cross"></div>
+      </div>
+      <div class="brand-hero-mascot-wrap">{mascot_img_html("brand-hero-mascot", path=MASCOT_PATH)}</div>
+    </div>
+    <div class="brand-hero-footer">
+      <div class="brand-hero-chips">
+        <span class="brand-hero-chip">数据质控</span>
+        <span class="brand-hero-chip">多模型比较</span>
+        <span class="brand-hero-chip">外部验证</span>
+      </div>
+      <div class="brand-hero-caption">从科研 Excel 到可解释建模报告</div>
+    </div>
+  </div>
+</div>
+            """,
+            unsafe_allow_html=True,
+        )
+
+    st.markdown(
+        """
+<div class="home-feature-band" id="home-features">
+<div class="home-section-head">
+  <div class="home-section-title">功能概览</div>
+  <div class="home-section-note">从数据上传到模型验证，按步骤完成医学科研建模分析。</div>
+</div>
+</div>
+        """,
+        unsafe_allow_html=True,
+    )
+    feature_cols = st.columns(3)
+    for col, (title, copy) in zip(feature_cols, features):
+        with col:
+            st.markdown(
+                f"""
+<div class="home-feature-card">
+  <div class="home-feature-title">{title}</div>
+  <div class="home-feature-copy">{copy}</div>
+</div>
+                """,
+                unsafe_allow_html=True,
+            )
+    st.markdown('<div class="home-closing">从数据上传到模型验证，按步骤完成医学科研建模分析。</div>', unsafe_allow_html=True)
+
+
 def render_header():
     data_status = "数据已上传" if st.session_state["raw_df"] is not None else "未上传"
     model_status = "已训练" if st.session_state.get("training_completed") else "未训练"
-    external_status = "外部验证已完成" if st.session_state["external_metrics"] else "未完成"
+    report_status = "已完成" if st.session_state.get("word_report_path") or st.session_state.get("excel_report_path") else "未完成"
+    status_strip = (
+        f'<div class="status-compact"><span>数据</span><strong>{data_status}</strong></div>'
+        f'<div class="status-compact"><span>模型</span><strong>{model_status}</strong></div>'
+        f'<div class="status-compact"><span>报告</span><strong>{report_status}</strong></div>'
+    )
     st.markdown(
         f"""
-<div class="med-card">
-  <div style="display:flex; justify-content:space-between; align-items:flex-start; gap:1rem;">
+<div class="app-header">
+  <div class="brand-lockup">
+    <div class="brand-mark">{mascot_img_html("mascot-logo")}</div>
     <div>
-      <h1 style="margin-bottom:0.2rem;">{APP_NAME}</h1>
-      <div class="subtle-text">{APP_ENGLISH_NAME}</div>
-      <div class="subtle-text">{APP_SUBTITLE}</div>
-      <div class="subtle-text" style="margin-top:0.35rem;">{APP_DESCRIPTION}</div>
+      <div class="brand-name">{APP_NAME}</div>
+      <div class="brand-en">{APP_ENGLISH_NAME}</div>
     </div>
-    <div style="text-align:right; padding-top:0.35rem;">
-      <span class="status-pill">{data_status}</span>
-      <span class="status-pill">{model_status}</span>
-      <span class="status-pill">{external_status}</span>
+  </div>
+  <div class="workflow-header-actions">
+    <div class="status-strip">{status_strip}</div>
+    <a class="workflow-home-link" href="?page_mode=home">返回首页</a>
+  </div>
+</div>
+        """,
+        unsafe_allow_html=True,
+    )
+
+
+def render_workflow_page():
+    render_header()
+    render_active_task_status()
+    render_stepper()
+    step_id = current_step()["id"]
+    if step_id in {"upload", "omics_upload"}:
+        render_privacy_notice()
+    try:
+        with st.container(border=True):
+            render_current_step_safely(lambda: render_current_step_page(step_id))
+    except TypeError:
+        render_current_step_safely(lambda: render_current_step_page(step_id))
+    render_bottom_navigation()
+
+
+def render_current_task_card():
+    steps = active_steps()
+    idx = normalize_current_step_idx(steps)
+    current = steps[idx] if steps else {"title": "研究任务", "desc": "按医学数据分析流程完成配置、训练、验证与导出。"}
+    task_cfg = TASK_MODES.get(st.session_state.get("task_mode", "quick"), TASK_MODES["quick"])
+    st.markdown(
+        f"""
+<div class="workbench-panel">
+  <div class="workbench-panel-head">
+    <div>
+      <div class="workbench-title">本次建模流程</div>
+      <div class="workbench-desc">按医学数据分析流程完成配置、训练、验证与导出。</div>
+    </div>
+    <div class="workbench-progress">当前步骤 {idx + 1} / {len(steps)}</div>
+  </div>
+  <div class="workbench-meta">
+    <div class="meta-cell">
+      <div class="meta-label">当前任务</div>
+      <div class="meta-value">{task_cfg["name"]}</div>
+    </div>
+    <div class="meta-cell">
+      <div class="meta-label">当前步骤</div>
+      <div class="meta-value">{current["title"]}</div>
     </div>
   </div>
 </div>
         """,
         unsafe_allow_html=True,
     )
-    st.warning("隐私提示：请勿上传姓名、身份证号、住院号、手机号、详细住址等可识别个人身份的敏感信息。建议先在本地完成脱敏后再使用本系统。")
+
+def render_privacy_notice():
+    st.markdown(
+        f"""
+<div class="privacy-notice">
+  <div class="privacy-icon">盾</div>
+  <div>
+    <strong>隐私提示：</strong>请勿上传姓名、身份证号、住院号、手机号等可识别个人身份的信息，建议完成本地脱敏后再使用。
+  </div>
+</div>
+        """,
+        unsafe_allow_html=True,
+    )
 
 
 def render_summary_cards(df):
@@ -3177,8 +4512,42 @@ def run_quick_medical_analysis(target_col):
     if df is None or target_col not in df.columns:
         st.info("无法执行快速分析：请先上传数据并确认目标变量。")
         return
+    ensure_platform_task(target_col=target_col)
+    numeric_columns = df.select_dtypes(include=["number"]).columns.tolist()
+    quick_features = [col for col in numeric_columns if col != target_col]
+    if len(quick_features) >= 2:
+        quick_task_type = "分类" if df[target_col].dropna().nunique() <= 10 else "回归"
+        quick_models = ["Random Forest Classifier"] if quick_task_type == "分类" else ["Random Forest Regressor"]
+        st.session_state["selected_features"] = quick_features
+        st.session_state["feature_columns"] = quick_features
+        st.session_state["target_column"] = target_col
+        st.session_state["current_task_type"] = quick_task_type
+        job = create_training_job_from_session(
+            df,
+            quick_features,
+            target_col,
+            quick_task_type,
+            quick_models,
+            0.2,
+            mode="quick_modeling",
+            speed_mode="快速模式",
+            enable_cv=True,
+            cv_folds=5,
+            feature_selection_method="不筛选",
+            top_k=min(20, len(quick_features)),
+            training_source="raw_df",
+        )
+        task_stage("模型训练已入队", f"快速建模训练任务已创建：{job['job_id']}。", 45, status="pending",
+                   feature_count=len(quick_features), model_candidates=quick_models)
+        st.success(f"一键快速建模任务已提交，Job ID：{job['job_id']}。请启动 school_worker 执行。")
+        render_job_status(job["job_id"], load_training_result=True)
+        return
+    st.info("可用数值型建模特征不足，无法提交快速建模任务。")
+    return
     try:
         clean_df, missing_summary = apply_missing_value_strategy(df, "中位数填充", "众数填充", 0.4)
+        task_stage("数据预处理完成", "缺失值处理完成，准备确认目标变量与特征。", 25, target_column=target_col,
+                   target_labels_summary=target_labels_summary(df, target_col))
         ok, message, profile = validate_target_column(clean_df, target_col, "quick")
         if not ok:
             st.info(message)
@@ -3194,6 +4563,8 @@ def run_quick_medical_analysis(target_col):
             if encode_message:
                 st.info(encode_message)
                 return
+            st.session_state["original_target_column"] = target_col
+            st.session_state["positive_class"] = positive_class
         numeric_columns = clean_df.select_dtypes(include=["number"]).columns.tolist()
         excluded = {target_col, modeling_target, *infer_column_roles(clean_df)["likely_non_feature_cols"]}
         features = [c for c in numeric_columns if c not in excluded]
@@ -3208,7 +4579,10 @@ def run_quick_medical_analysis(target_col):
             return
         y = clean_df[modeling_target].dropna()
         task_type = "分类" if y.nunique() <= 10 and y.nunique() < len(y) * 0.5 else "回归"
-        model_names = ["Logistic Regression", "Random Forest Classifier", "Extra Trees Classifier"] if task_type == "分类" else ["Ridge Regression", "Random Forest Regressor", "Extra Trees Regressor"]
+        model_names = ["Random Forest Classifier"] if task_type == "分类" else ["Random Forest Regressor"]
+        task_stage("模型训练开始", f"快速建模开始，候选模型 {len(model_names)} 个。", 45, status="running",
+                   feature_count=len(features), model_candidates=model_names)
+        record_feature_use("快速建模", "开始训练", "模型训练", {"feature_count": len(features)})
         with st.spinner("正在执行一键快速医学建模..."):
             start_time = time.time()
             result = train_multiple_models(clean_df, features, modeling_target, task_type, model_names, test_size=0.2, speed_mode="快速模式")
@@ -3218,7 +4592,8 @@ def run_quick_medical_analysis(target_col):
                 st.session_state["report_ready"] = False
                 st.error("快速建模未生成有效模型结果，请检查目标变量、特征列和样本量。")
                 return
-            best_artifacts = result["best_artifacts"]
+            best_artifacts = restore_original_class_labels(result["best_artifacts"])
+            result["best_artifacts"] = best_artifacts
             cv_result_df, cv_summary_df = cross_validate_model(clean_df, features, modeling_target, task_type, result["best_model_name"], cv_folds=5, speed_mode="快速模式")
             main_fi = result.get("feature_importance_df") if result.get("feature_importance_df") is not None else best_artifacts.get("feature_importance_df")
             figures = {}
@@ -3234,6 +4609,7 @@ def run_quick_medical_analysis(target_col):
             refresh_dataframe_metadata(clean_df, "缺失值处理后数据 clean_df")
             st.session_state["target_column"] = modeling_target
             st.session_state["original_target_column"] = target_col
+            st.session_state["positive_class"] = positive_class if "positive_class" in locals() else None
             st.session_state["selected_features"] = features
             st.session_state["feature_columns"] = features
             st.session_state["current_task_type"] = task_type
@@ -3259,6 +4635,9 @@ def run_quick_medical_analysis(target_col):
                 [f"本次训练使用数据：clean_df，shape={clean_df.shape}"] + result.get("training_log", []),
                 start_time,
             )
+            metrics_summary = st.session_state.get("best_model_result") or {}
+            task_stage("模型训练完成", "快速建模模型训练完成。", 75,
+                       selected_model=st.session_state.get("best_model_name"), result_summary_json=metrics_summary)
             st.session_state["cv_result_df"] = cv_result_df
             st.session_state["cv_summary_df"] = cv_summary_df
             st.session_state["completed_steps"].update(["upload", "qc", "medical_config", "missing", "model_config", "training"])
@@ -3268,7 +4647,7 @@ def run_quick_medical_analysis(target_col):
 
             output_dir = "outputs/results"
             os.makedirs(output_dir, exist_ok=True)
-            doc_path = os.path.join(output_dir, f"{EXPORT_PREFIX}_quick_medical_report.docx")
+            doc_path = os.path.join(output_dir, f"{EXPORT_PREFIX}_Report_{time.strftime('%Y%m%d_%H%M')}.docx")
             try:
                 generate_word_report(
                     doc_path,
@@ -3280,13 +4659,22 @@ def run_quick_medical_analysis(target_col):
                     medical_context=st.session_state.get("medical_context"),
                     missing_summary=st.session_state.get("preprocessing_summary") or missing_summary,
                     sample_risk=st.session_state.get("sample_risk"),
+                    report_title=REPORT_TITLE,
+                    logo_path=str(MASCOT_PATH) if MASCOT_PATH.exists() else None,
                 )
+                st.session_state["word_report_path"] = doc_path
+                task_stage("报告生成完成", "快速建模 Word 报告已生成。", 100, status="succeeded",
+                           report_path=doc_path, result_dir=output_dir, exported_report=1)
+                record_feature_use("报告导出", "生成 Word 报告", "报告导出")
                 st.success(f"一键快速医学建模完成，已生成 Word 报告: {doc_path}")
             except Exception as report_exc:
+                task_stage("模型训练完成", f"模型已完成，Word 报告暂未生成：{report_exc}", 90, status="succeeded",
+                           result_dir=output_dir)
                 st.success("一键快速医学建模完成。")
                 st.info(f"Word 报告暂未生成: {report_exc}")
             go_to_step(active_step_index_by_id("report"), validate_prior=False)
     except Exception as exc:
+        task_stage("任务失败", str(exc)[:300], 100, status="failed", error_message=str(exc)[:500])
         st.error(f"一键快速医学建模失败: {exc}")
         st.exception(exc)
 
@@ -3391,10 +4779,21 @@ def render_upload_page():
         )
         if uploaded_file is not None:
             try:
+                selected_sheet = None
+                if uploaded_file.name.lower().endswith((".xlsx", ".xls")):
+                    sheets = get_excel_sheet_names(uploaded_file)
+                    selected_sheet = st.selectbox("选择工作表 sheet", sheets, key="single_selected_sheet")
                 if st.button("上传并读取数据", key="btn_read_single"):
-                    df = load_uploaded_file(uploaded_file)
+                    df = load_uploaded_file(uploaded_file, sheet_name=selected_sheet)
+                    _, safe_name = platform.store_upload(uploaded_file.getvalue(), current_user()["id"], uploaded_file.name)
+                    st.session_state["safe_storage_filename"] = safe_name
+                    st.session_state["active_platform_task_id"] = None
                     set_current_dataframe(df, uploaded_file.name)
-                    st.success(f"已读取 {uploaded_file.name}")
+                    task_id = ensure_platform_task()
+                    task_stage("文件读取完成", f"已读取文件 {uploaded_file.name}" + (f"，sheet={selected_sheet}" if selected_sheet else ""), 10)
+                    record_feature_use("数据上传", "读取文件", "数据上传", {"filename": uploaded_file.name, "sheet": selected_sheet})
+                    encoding_note = f"，编码 {df.attrs.get('source_encoding')}" if df.attrs.get("source_encoding") else ""
+                    st.success(f"已读取 {uploaded_file.name}" + (f" / {selected_sheet}" if selected_sheet else "") + encoding_note)
                     st.rerun()
             except Exception as exc:
                 st.error(f"读取文件失败: {exc}")
@@ -3413,12 +4812,18 @@ def render_upload_page():
             dataframes, file_names = [], []
             try:
                 rows = []
-                for uploaded in uploaded_files:
-                    df_file = load_uploaded_file(uploaded)
+                selected_sheets = {}
+                for idx, uploaded in enumerate(uploaded_files):
+                    sheet = None
+                    if uploaded.name.lower().endswith((".xlsx", ".xls")):
+                        sheet_names = get_excel_sheet_names(uploaded)
+                        sheet = st.selectbox(f"{uploaded.name} 的工作表", sheet_names, key=f"multi_sheet_{idx}")
+                    selected_sheets[uploaded.name] = sheet
+                    df_file = load_uploaded_file(uploaded, sheet_name=sheet)
                     dataframes.append(df_file)
                     file_names.append(uploaded.name)
                     summary = summarize_dataframe(df_file)
-                    rows.append({"文件名": uploaded.name, **summary})
+                    rows.append({"文件名": uploaded.name, "工作表": sheet or "CSV", **summary})
                 render_dataframe(pd.DataFrame(rows), key="multi_file_summary", height=220, hide_index=True)
 
                 common_cols = get_common_columns(dataframes)
@@ -3437,7 +4842,15 @@ def render_upload_page():
                             st.info("多个表格没有共同变量，无法纵向合并。")
                         else:
                             merged_df = merge_tables_by_common_columns(dataframes, file_names)
+                            merged_sheet_summary = "；".join(f"{name}:{selected_sheets.get(name) or 'CSV'}" for name in file_names)
+                            st.session_state["safe_storage_filename"] = "；".join(
+                                platform.store_upload(item.getvalue(), current_user()["id"], item.name)[1] for item in uploaded_files
+                            )
+                            st.session_state["active_platform_task_id"] = None
                             set_current_dataframe(merged_df, "multi_files_common_merge", "多表合并数据 merged_df")
+                            st.session_state["selected_sheet_name"] = merged_sheet_summary
+                            ensure_platform_task()
+                            task_stage("文件读取完成", f"已纵向合并 {len(uploaded_files)} 个文件。", 10)
                             st.success("纵向合并完成。")
                             st.rerun()
                 with merge_tabs[1]:
@@ -3447,7 +4860,15 @@ def render_upload_page():
                             st.info("请先选择一个或多个 key column。")
                         else:
                             merged_df = merge_tables_by_key(dataframes, key_columns)
+                            merged_sheet_summary = "；".join(f"{name}:{selected_sheets.get(name) or 'CSV'}" for name in file_names)
+                            st.session_state["safe_storage_filename"] = "；".join(
+                                platform.store_upload(item.getvalue(), current_user()["id"], item.name)[1] for item in uploaded_files
+                            )
+                            st.session_state["active_platform_task_id"] = None
                             set_current_dataframe(merged_df, "multi_files_key_merge", "多表合并数据 merged_df")
+                            st.session_state["selected_sheet_name"] = merged_sheet_summary
+                            ensure_platform_task()
+                            task_stage("文件读取完成", f"已按键合并 {len(uploaded_files)} 个文件。", 10)
                             st.success("横向合并完成。")
                             st.rerun()
             except Exception as exc:
@@ -3484,10 +4905,18 @@ def render_omics_upload_page():
         accept_multiple_files=False,
         key="omics_file_uploader",
     )
+    selected_sheet = None
+    if uploaded_file is not None and uploaded_file.name.lower().endswith((".xlsx", ".xls")):
+        selected_sheet = st.selectbox("选择工作表 sheet", get_excel_sheet_names(uploaded_file), key="omics_selected_sheet")
     if uploaded_file is not None and st.button("上传并读取组学数据", key="btn_read_omics", type="primary"):
         try:
-            df = load_uploaded_file(uploaded_file)
+            df = load_uploaded_file(uploaded_file, sheet_name=selected_sheet)
+            _, safe_name = platform.store_upload(uploaded_file.getvalue(), current_user()["id"], uploaded_file.name)
+            st.session_state["safe_storage_filename"] = safe_name
+            st.session_state["active_platform_task_id"] = None
             set_current_dataframe(coerce_numeric_columns(df), uploaded_file.name, "组学原始数据 raw_df")
+            ensure_platform_task()
+            task_stage("文件读取完成", f"已读取组学文件 {uploaded_file.name}。", 10)
             mark_step_completed("omics_upload")
             st.success(f"已读取 {uploaded_file.name}")
             request_scroll_to_top()
@@ -3897,6 +5326,26 @@ def render_omics_lasso_page():
     use_enet = c2.checkbox("Elastic Net Logistic Regression", value=True, key="omics_use_enet")
     repeats = c3.slider("稳定性 bootstrap 次数", 5, 50, 15, 5, key="omics_stability_repeats")
     if st.button("运行 LASSO / Elastic Net 筛选", key="btn_omics_lasso", type="primary"):
+        mode = "elasticnet_selection" if use_enet and not use_lasso else "lasso_selection"
+        job = create_training_job_from_session(
+            df,
+            feature_cols,
+            target_col,
+            "分类",
+            ["Random Forest Classifier"],
+            0.2,
+            mode=mode,
+            use_lasso=bool(use_lasso),
+            use_elasticnet=bool(use_enet),
+            l1_ratio=0.5,
+            max_selected_features=50,
+            positive_class=selected_positive_class,
+            stability_repeats=int(repeats),
+            training_source="omics_lasso",
+        )
+        st.success(f"LASSO / ElasticNet 筛选任务已提交，Job ID：{job['job_id']}。")
+        render_job_status(job["job_id"], load_training_result=True)
+        return
         try:
             selected_tables = []
             fitted_model = None
@@ -3974,7 +5423,7 @@ def render_omics_training_page():
     st.session_state["current_task_type"] = "分类"
     st.session_state["selected_features"] = selected_features
     st.session_state["feature_columns"] = selected_features
-    model_defaults = ["Logistic Regression L1", "Logistic Regression ElasticNet", "SVM Linear", "Random Forest Classifier", "Extra Trees Classifier"]
+    model_defaults = ["Random Forest Classifier"]
     selected_model_names = st.multiselect("候选模型", CLASSIFICATION_MODELS, default=[m for m in model_defaults if m in CLASSIFICATION_MODELS], key="omics_model_names")
     c1, c2, c3 = st.columns(3)
     test_size = c1.slider("验证/测试集比例", 0.1, 0.4, 0.2, 0.05, key="omics_test_size")
@@ -4043,9 +5492,9 @@ def render_omics_interpretation_page():
         render_dataframe(top20, key="omics_top20_biomarkers", height=360, hide_index=True)
         fig = go.Figure()
         plot_df = biomarker_df.head(20).iloc[::-1]
-        fig.add_trace(go.Bar(x=plot_df["importance"].fillna(plot_df.get("selection_frequency", 0)), y=plot_df["feature"], orientation="h", marker_color="#2563eb"))
+        fig.add_trace(go.Bar(x=plot_df["importance"].fillna(plot_df.get("selection_frequency", 0)), y=plot_df["feature"], orientation="h", marker_color=color_for_metric("AUC")))
         fig.update_layout(title="Top 20 Omics Biomarkers", xaxis_title="Importance / Stability", yaxis_title="Feature", template="plotly_white", height=520)
-        st.plotly_chart(fig, use_container_width=True, key="omics_biomarker_bar")
+        render_plotly_chart_card(fig, "特征重要性", "展示当前模型中对预测贡献较高的组学标志物，可用于后续医学解释与特征筛选参考。", "omics_biomarker_bar", height=520)
     elif fi is not None:
         render_dataframe(round_numeric_df(fi.head(20), 4), key="omics_fallback_fi", height=330, hide_index=True)
     else:
@@ -4391,6 +5840,25 @@ def render_clinical_metabolomics_feature_screening_page():
     rf_top_n = c2.slider("RF Top N", 5, min(100, max(5, len(omics_features))), min(30, max(5, len(omics_features))), 5, key="cm_rf_top_n")
     pool_strategy = c3.selectbox("候选池策略", ["LASSO + RF 并集", "LASSO 入选特征", "RF Top N 特征", "两者交集"], key="cm_pool_strategy")
     if st.button("运行 LASSO + RF 特征筛选", key="btn_cm_screening", type="primary"):
+        fixed = st.session_state.get("cm_fixed_model_features") or []
+        job = create_training_job_from_session(
+            model_df,
+            omics_features,
+            "__cm_target_binary__",
+            "分类",
+            ["Random Forest Classifier"],
+            0.2,
+            mode="multiomics_joint",
+            fixed_features=fixed,
+            omics_features=omics_features,
+            screen_omics=True,
+            omics_top_n=int(rf_top_n),
+            pool_strategy=pool_strategy,
+            training_source="cm_screening",
+        )
+        st.success(f"临床+组学筛选任务已提交，Job ID：{job['job_id']}。")
+        render_job_status(job["job_id"], load_training_result=True)
+        return
         try:
             lasso_features, rf_features, intersection, union, pool, screen_df = run_cm_screening(model_df, omics_features, "__cm_target_binary__", rf_top_n, pool_strategy)
             st.session_state["cm_lasso_features"] = lasso_features
@@ -4414,6 +5882,8 @@ def render_clinical_metabolomics_feature_screening_page():
 
 
 def train_cm_feature_set(model_df, feature_sets, model_names, test_size=0.2, speed_mode="快速模式"):
+    st.info("临床+组学联合建模已切换为异步任务，请通过训练入口提交 job 后由 school_worker 执行。")
+    return pd.DataFrame(), None
     all_rows = []
     best_payload = None
     for set_name, features in feature_sets.items():
@@ -4456,13 +5926,36 @@ def render_clinical_metabolomics_modeling_page():
         "临床 + RF 组学模型": fixed + rf_features,
         "临床 + LASSO/RF 联合候选模型": fixed + pool,
     }
-    model_defaults = ["Logistic Regression", "Logistic Regression L1", "Logistic Regression ElasticNet", "Random Forest Classifier", "SVM Linear"]
+    model_defaults = ["Random Forest Classifier"]
     selected_models = st.multiselect("候选算法", CLASSIFICATION_MODELS, default=[m for m in model_defaults if m in CLASSIFICATION_MODELS], key="cm_model_algorithms")
     test_size = st.slider("验证/测试集比例", 0.1, 0.4, 0.2, 0.05, key="cm_model_test_size")
     if st.button("训练临床基础模型与联合模型", key="btn_cm_modeling", type="primary"):
         if not selected_models:
             st.error("请至少选择一个算法。")
         else:
+            async_features = list(dict.fromkeys(fixed + pool))
+            async_features = [col for col in async_features if col in model_df.columns and col != "__cm_target_binary__"]
+            job = create_training_job_from_session(
+                model_df,
+                async_features,
+                "__cm_target_binary__",
+                "分类",
+                selected_models,
+                test_size,
+                mode="multiomics_joint",
+                speed_mode="快速模式",
+                enable_cv=True,
+                cv_folds=3,
+                feature_selection_method="不筛选",
+                top_k=min(20, len(async_features)),
+                training_source="cm_model_df",
+            )
+            st.session_state["cm_best_features"] = async_features
+            task_stage("模型训练已入队", f"临床+组学联合建模任务已创建：{job['job_id']}。", 45, status="pending",
+                       feature_count=len(async_features), model_candidates=selected_models)
+            st.success(f"联合建模任务已提交，Job ID：{job['job_id']}。请启动 school_worker 执行。")
+            render_job_status(job["job_id"], load_training_result=True)
+            return
             metrics_df, best_payload = train_cm_feature_set(model_df, feature_sets, selected_models, test_size)
             st.session_state["cm_modeling_results"] = metrics_df
             if best_payload:
@@ -4489,8 +5982,28 @@ def render_clinical_metabolomics_feature_count_compare_page():
         st.info("固定特征已经超过 10 个，建议减少固定临床特征后再进行 5-10 总特征数比较。")
         return
     ranked_omics = screen_df.sort_values("rank_score", ascending=False)["feature"].tolist() if "rank_score" in screen_df else st.session_state.get("cm_candidate_omics_pool", [])
-    selected_models = st.multiselect("特征数比较算法", CLASSIFICATION_MODELS, default=[m for m in ["Logistic Regression", "Logistic Regression L1", "Random Forest Classifier"] if m in CLASSIFICATION_MODELS], key="cm_count_models")
+    selected_models = st.multiselect("特征数比较算法", CLASSIFICATION_MODELS, default=[m for m in ["Random Forest Classifier"] if m in CLASSIFICATION_MODELS], key="cm_count_models")
     if st.button("比较总特征数 5-10", key="btn_cm_feature_count", type="primary"):
+        if not selected_models:
+            st.error("请至少选择一个算法。")
+        else:
+            job = create_training_job_from_session(
+                model_df,
+                list(dict.fromkeys(fixed + ranked_omics)),
+                "__cm_target_binary__",
+                "分类",
+                selected_models,
+                0.2,
+                mode="multiomics_joint",
+                fixed_features=fixed,
+                omics_features=ranked_omics,
+                screen_omics=False,
+                feature_count_range=[5, 10],
+                training_source="cm_feature_count",
+            )
+            st.success(f"特征数比较任务已提交，Job ID：{job['job_id']}。")
+            render_job_status(job["job_id"], load_training_result=True)
+            return
         rows = []
         best_payload = None
         for total_k in range(5, 11):
@@ -4545,11 +6058,11 @@ def render_clinical_metabolomics_feature_count_compare_page():
         chart_df = result_df.groupby("total_feature_count", as_index=False)[["ROC-AUC", "F1"]].max()
         fig = go.Figure()
         if "ROC-AUC" in chart_df:
-            fig.add_trace(go.Scatter(x=chart_df["total_feature_count"], y=chart_df["ROC-AUC"], mode="lines+markers", name="ROC-AUC"))
+            fig.add_trace(go.Scatter(x=chart_df["total_feature_count"], y=chart_df["ROC-AUC"], mode="lines+markers", name="ROC-AUC", line=dict(color=color_for_metric("ROC-AUC"), width=2.3), marker=dict(color=color_for_metric("ROC-AUC"), size=7)))
         if "F1" in chart_df:
-            fig.add_trace(go.Scatter(x=chart_df["total_feature_count"], y=chart_df["F1"], mode="lines+markers", name="F1"))
+            fig.add_trace(go.Scatter(x=chart_df["total_feature_count"], y=chart_df["F1"], mode="lines+markers", name="F1", line=dict(color=color_for_metric("F1"), width=2.3), marker=dict(color=color_for_metric("F1"), size=7)))
         fig.update_layout(title="Feature Count vs Performance", xaxis_title="Total Feature Count", yaxis_title="Metric", template="plotly_white")
-        st.plotly_chart(fig, use_container_width=True, key="cm_feature_count_chart")
+        render_plotly_chart_card(fig, "特征数目与模型性能", "比较不同总特征数下联合模型的 AUROC 与 F1 表现，辅助选择更稳健且更易解释的模型。", "cm_feature_count_chart")
         best = st.session_state.get("cm_best_model_result") or {}
         if best:
             st.info(f"最佳总特征数：{st.session_state.get('cm_best_feature_count')}；最佳模型：{st.session_state.get('cm_best_model_name')}。")
@@ -4615,6 +6128,10 @@ def render_clinical_metabolomics_best_model_page():
 
 def render_clinical_metabolomics_external_page():
     render_step_intro("external")
+    st.info("临床+组学外部验证已切换为异步任务模式。请使用已保存模型创建 external_validation job，worker 会复用训练 pipeline 执行验证。")
+    if st.session_state.get("active_external_validation_job_id"):
+        render_job_status(st.session_state.get("active_external_validation_job_id"), load_training_result=False)
+    return
     if st.session_state.get("cm_best_model") is None or not st.session_state.get("cm_best_features"):
         st.info("请先锁定最佳联合模型，再进行外部验证。")
         return
@@ -4639,7 +6156,10 @@ def render_clinical_metabolomics_external_page():
         st.info("请上传外部验证集；如果没有外部队列，请选择暂不使用。")
         return
     try:
-        external_df = load_uploaded_file(external_file)
+        external_sheet = None
+        if external_file.name.lower().endswith((".xlsx", ".xls")):
+            external_sheet = st.selectbox("选择外部验证工作表 sheet", get_excel_sheet_names(external_file), key="cm_external_selected_sheet")
+        external_df = load_uploaded_file(external_file, sheet_name=external_sheet)
         fixed_raw = st.session_state.get("cm_fixed_features") or []
         best_features = st.session_state.get("cm_best_features") or []
         best_omics = [f for f in best_features if f not in set(st.session_state.get("cm_fixed_model_features") or [])]
@@ -4694,7 +6214,7 @@ def render_clinical_metabolomics_external_page():
         mark_step_completed("external")
         render_dataframe(round_numeric_df(pd.DataFrame(list(metrics_ext.items()), columns=["指标", "值"]), 4), key="cm_external_metrics", height=260, hide_index=True)
         if cm_ext is not None:
-            st.plotly_chart(plot_confusion_matrix(cm_ext), use_container_width=True, key="chart_cm_external_confusion")
+            render_plotly_chart_card(plot_confusion_matrix(cm_ext), "外部验证集混淆矩阵", "混淆矩阵展示外部验证集中不同真实类别被模型预测为各类别的数量。", "chart_cm_external_confusion", narrow=True, height=420)
     except Exception as exc:
         st.error(f"外部验证失败: {exc}")
         st.exception(exc)
@@ -4920,7 +6440,7 @@ def render_medical_config_page():
             st.info(encode_message)
     st.session_state["current_task_type"] = task_type
     if not st.session_state.get("pending_train_config"):
-        default_models = ["Logistic Regression", "Random Forest Classifier", "Extra Trees Classifier"] if task_type == "分类" else ["Ridge Regression", "Random Forest Regressor", "Extra Trees Regressor"]
+        default_models = ["Random Forest Classifier"] if task_type == "分类" else ["Random Forest Regressor"]
         st.session_state["pending_train_config"] = {
             "model_names": default_models,
             "task_type": task_type,
@@ -5022,6 +6542,9 @@ def render_missing_page():
                 "missing_threshold": threshold,
             }
             refresh_dataframe_metadata(clean_df, "缺失值处理后数据 clean_df")
+            ensure_platform_task()
+            task_stage("数据预处理完成", f"缺失值处理完成，剩余缺失值 {summary.get('remaining_missing', 0)}。", 25)
+            record_feature_use("数据预处理", "应用缺失值处理", "缺失值处理")
         except Exception as exc:
             st.error(f"缺失值处理失败: {exc}")
             st.exception(exc)
@@ -5088,9 +6611,11 @@ def render_model_config_page():
     st.session_state["feature_columns"] = selected_features
 
     model_options = CLASSIFICATION_MODELS if task_type == "分类" else REGRESSION_MODELS
-    default_models = ["Logistic Regression", "Random Forest Classifier", "Extra Trees Classifier"] if task_type == "分类" else ["Ridge Regression", "Random Forest Regressor", "Extra Trees Regressor"]
+    default_models = ["Random Forest Classifier"] if task_type == "分类" else ["Random Forest Regressor"]
     st.markdown("### 训练参数")
+    st.caption("默认使用随机森林以加快训练；如需模型比较，可手动添加其他模型。")
     selected_model_names = st.multiselect("选择模型", model_options, default=[m for m in default_models if m in model_options], key="config_model_names")
+    st.checkbox("训练完成后保存当前模型，便于后续外部验证", value=True, key="auto_save_trained_model")
     c1, c2, c3 = st.columns(3)
     speed_mode = c1.selectbox("运行模式", ["快速模式", "标准模式"], key="config_speed_mode")
     test_size = c2.slider("测试集比例", 0.1, 0.4, 0.2, 0.05, key="config_test_size")
@@ -5120,15 +6645,46 @@ def render_model_config_page():
 
 def execute_training_job(df, selected_features, target_col, task_type, selected_model_names, test_size, speed_mode, enable_cv, cv_folds, feature_selection_method, top_k, top_n_features, training_source):
     st.markdown("### 训练任务正在运行")
+    training_signature = json.dumps(
+        [target_col, list(selected_features), list(selected_model_names), test_size, speed_mode, enable_cv, cv_folds, feature_selection_method, top_k],
+        ensure_ascii=False,
+    )
+    if st.session_state.get("training_completed") and st.session_state.get("last_training_signature") == training_signature:
+        st.info("相同数据与配置已有训练结果，已直接复用，避免重复训练。")
+        return
+    ensure_platform_task(target_col, selected_features, selected_model_names)
     ok, cleaned_features, leakage_messages = validate_no_target_leakage(df, selected_features, target_col, infer_column_roles(df).get("possible_id_cols", []))
     for message in leakage_messages:
         st.info(message)
     if not ok:
+        task_stage("任务失败", "检测到目标泄漏或没有可用建模特征。", 100, status="failed",
+                   error_message="检测到目标泄漏或没有可用建模特征。")
         st.error("检测到目标泄漏或没有可用建模特征，训练已停止。")
         return
     selected_features = cleaned_features
     st.session_state["selected_features"] = selected_features
     st.session_state["feature_columns"] = selected_features
+    job = create_training_job_from_session(
+        df,
+        selected_features,
+        target_col,
+        task_type,
+        selected_model_names,
+        test_size,
+        mode=st.session_state.get("task_mode", "quick"),
+        speed_mode=speed_mode,
+        enable_cv=enable_cv,
+        cv_folds=cv_folds,
+        feature_selection_method=feature_selection_method,
+        top_k=top_k,
+        top_n_features=top_n_features,
+        training_source=training_source,
+    )
+    task_stage("模型训练已入队", f"训练任务已创建：{job['job_id']}。", 45, status="pending",
+               model_candidates=selected_model_names)
+    st.success(f"训练任务已提交，Job ID：{job['job_id']}。请启动 school_worker 执行，页面无需保持打开。")
+    render_job_status(job["job_id"], load_training_result=True)
+    return
     progress_bar = st.progress(0)
     status_text = st.empty()
     log_box = st.empty()
@@ -5139,11 +6695,18 @@ def execute_training_job(df, selected_features, target_col, task_type, selected_
         f"feature_columns count = {len(selected_features)}",
         f"target excluded from features = {target_col not in selected_features}",
     ]
+    task_stage("特征筛选完成", f"最终进入训练的特征数：{len(selected_features)}。", 35,
+               feature_count=len(selected_features), target_column=st.session_state.get("original_target_column") or target_col,
+               target_labels_summary=target_labels_summary(st.session_state.get("raw_df"), st.session_state.get("original_target_column") or target_col))
+    task_stage("模型训练开始", f"候选模型：{', '.join(selected_model_names)}", 45, status="running",
+               model_candidates=selected_model_names)
+    record_feature_use(task_mode_label(), "开始训练", "模型训练", {"feature_count": len(selected_features)})
 
     def progress_callback(step, total, message):
         status_text.info(f"当前任务：{message} ({step}/{total})")
         progress_bar.progress(stepped_progress_value(step, total))
         training_log.append(f"{step}/{total} {message}")
+        task_stage("模型训练进度", message, min(70, 45 + int(step / max(total, 1) * 25)))
         log_box.text_area("训练日志", value="\n".join(training_log[-80:]), height=220, disabled=True, key=f"training_log_live_main_{step}_{len(training_log)}")
 
     result = train_multiple_models(df, selected_features, target_col, task_type, selected_model_names, test_size=test_size, speed_mode=speed_mode, progress_callback=progress_callback)
@@ -5151,10 +6714,12 @@ def execute_training_job(df, selected_features, target_col, task_type, selected_
     if not result.get("trained_models"):
         st.session_state["failed_models"] = result.get("failed_models", [])
         st.session_state["training_log"] = training_log
+        task_stage("任务失败", "所有候选模型训练失败。", 100, status="failed", error_message="所有候选模型训练失败。")
         st.error("所有模型训练失败，请检查数据、目标变量和特征。")
         return
 
-    best_artifacts = result["best_artifacts"]
+    best_artifacts = restore_original_class_labels(result["best_artifacts"]) if task_type == "分类" else result["best_artifacts"]
+    result["best_artifacts"] = best_artifacts
     main_fi = result.get("feature_importance_df") if result.get("feature_importance_df") is not None else best_artifacts.get("feature_importance_df")
     main_fi = normalize_feature_importance_df(main_fi, source_model=result.get("best_model_name"))
     figures = {}
@@ -5168,6 +6733,11 @@ def execute_training_job(df, selected_features, target_col, task_type, selected_
         st.session_state["cv_summary_df"] = cv_summary_df
 
     finalize_training_state(result, df, selected_features, target_col, task_type, selected_model_names, test_size, speed_mode, enable_cv, cv_folds, training_source, figures, training_log, start_time)
+    st.session_state["last_training_signature"] = training_signature
+    task_stage("模型训练完成", f"最佳模型：{st.session_state.get('best_model_name')}。", 80,
+               selected_model=st.session_state.get("best_model_name"),
+               result_summary_json=st.session_state.get("best_model_result") or {})
+    task_stage("图表生成完成", "混淆矩阵与特征重要性图已准备。", 90, status="succeeded")
     progress_bar.progress(clamp_progress_value(1.0))
     st.success(f"训练完成。成功模型：{len(result['trained_models'])} 个；失败模型：{len(result.get('failed_models', []))} 个；当前最佳模型：{st.session_state.get('best_model_name')}。")
 
@@ -5229,7 +6799,10 @@ def render_candidate_features_page():
             st.info("请上传包含变量名和 P 值的 Excel/CSV 结果表。")
             initial_candidate_features, unmatched = build_candidate_features(available_features, source, user_selected=current_candidates)
         else:
-            table_df = load_uploaded_file(result_file)
+            result_sheet = None
+            if result_file.name.lower().endswith((".xlsx", ".xls")):
+                result_sheet = st.selectbox("选择结果表工作表 sheet", get_excel_sheet_names(result_file), key="candidate_result_sheet")
+            table_df = load_uploaded_file(result_file, sheet_name=result_sheet)
             cols = table_df.columns.tolist()
             c1, c2, c3 = st.columns(3)
             variable_col = c1.selectbox("变量名列", cols, key="candidate_table_var_col")
@@ -5345,6 +6918,8 @@ def render_standard_training_page():
     if len(final_model_features) < 2:
         st.info("请先在“候选特征集构建”步骤保存至少 2 个候选特征。")
         return
+    if st.session_state.get("active_training_job_id") and not st.session_state.get("training_completed"):
+        render_job_status(st.session_state.get("active_training_job_id"), load_training_result=True)
     st.info("敏感度表示实际阳性患者被模型识别出来的比例；特异度表示实际阴性患者被正确排除的比例。医学预测模型不能只看准确率，尤其在阳性事件较少时。")
     pool, optional_messages = get_standard_model_pool(random_state=42, include_optional=True)
     with st.expander("可选模型依赖状态", expanded=False):
@@ -5353,9 +6928,11 @@ def render_standard_training_page():
         st.write(f"LightGBM：{'已安装' if pool.get('LightGBM') is not None else '未安装'}")
         for message in optional_messages:
             st.caption(message)
-    default_models = [name for name in ["Logistic Regression", "Random Forest", "XGBoost", "LightGBM", "SVM"] if name in pool]
+    default_models = [name for name in ["Random Forest"] if name in pool]
     c1, c2, c3 = st.columns(3)
     selected_model_names = c1.multiselect("模型池", list(pool.keys()), default=default_models, key="standard_model_names")
+    st.caption("默认使用随机森林以加快训练；如需模型比较，可手动添加其他模型。")
+    st.checkbox("训练完成后保存当前模型，便于后续外部验证", value=True, key="auto_save_trained_model")
     test_size = c2.slider("测试集比例", 0.1, 0.4, 0.2, 0.05, key="standard_test_size")
     random_state = c3.number_input("random_state", min_value=0, max_value=9999, value=42, step=1, key="standard_random_state")
     st.markdown("### 验证策略")
@@ -5373,8 +6950,42 @@ def render_standard_training_page():
     stratify = v2.checkbox("按结局分层抽样 stratify=y", value=True, key="standard_stratify")
     st.caption("交叉验证用于在训练集内部更稳定地比较模型；独立测试集仍用于最终内部验证，避免模型选择过程污染测试集。")
     if st.button("开始多模型训练与比较", key="btn_standard_compare_models", type="primary"):
+        training_signature = json.dumps(
+            [target_col, final_model_features, selected_model_names, float(test_size), int(random_state), validation_strategy, int(cv_folds)],
+            ensure_ascii=False,
+        )
+        if st.session_state.get("training_completed") and st.session_state.get("last_training_signature") == training_signature:
+            st.info("相同数据与配置已有训练结果，已直接复用，避免重复训练。")
+            return
+        ensure_platform_task(target_col, final_model_features, selected_model_names)
+        job = create_training_job_from_session(
+            df,
+            final_model_features,
+            target_col,
+            "分类",
+            selected_model_names,
+            float(test_size),
+            mode="standard_modeling",
+            random_state=int(random_state),
+            stratify=bool(stratify),
+            validation_strategy=validation_strategy,
+            cv_folds=int(cv_folds) if validation_strategy == "stratified_kfold" else 0,
+            training_source=training_source,
+        )
+        st.session_state["last_training_signature"] = training_signature
+        task_stage("模型训练已入队", f"标准建模训练任务已创建：{job['job_id']}。", 45, status="pending",
+                   model_candidates=selected_model_names)
+        st.success(f"标准建模训练任务已提交，Job ID：{job['job_id']}。请启动 school_worker 执行。")
+        render_job_status(job["job_id"], load_training_result=True)
+        return
         try:
             start = time.time()
+            task_stage("特征筛选完成", f"最终进入训练的特征数：{len(final_model_features)}。", 35,
+                       feature_count=len(final_model_features), target_column=st.session_state.get("original_target_column") or target_col,
+                       target_labels_summary=target_labels_summary(df, st.session_state.get("original_target_column") or target_col))
+            task_stage("模型训练开始", f"候选模型：{', '.join(selected_model_names)}", 45, status="running",
+                       model_candidates=selected_model_names)
+            record_feature_use("标准建模", "开始训练", "模型训练", {"feature_count": len(final_model_features)})
             with st.spinner("正在按统一 Pipeline 训练模型..."):
                 result = compare_standard_models(
                     df,
@@ -5391,6 +7002,8 @@ def render_standard_training_page():
             if metrics_df.empty:
                 st.session_state["failed_models"] = result.get("failed_models", [])
                 st.error("所有模型训练失败，请检查目标变量、候选特征或样本量。")
+                task_stage("任务失败", "所有标准建模候选模型训练失败。", 100, status="failed",
+                           error_message="所有标准建模候选模型训练失败。")
                 if result.get("failed_models"):
                     render_dataframe(pd.DataFrame(result["failed_models"]), key="standard_failed_models", height=220, hide_index=True)
                 return
@@ -5398,6 +7011,8 @@ def render_standard_training_page():
             best_model_name = rec.get("model_name") if rec else metrics_df.iloc[0]["model_name"]
             artifacts = result.get("artifacts", {})
             best_artifacts = artifacts.get(best_model_name, {})
+            best_artifacts = restore_original_class_labels(best_artifacts)
+            artifacts[best_model_name] = best_artifacts
             figures = {
                 "standard_multi_roc": plot_multi_model_roc(artifacts, split="test", title="多模型测试集 ROC 曲线对比"),
                 "standard_multi_cm": plot_multi_confusion_matrices(artifacts, title="多模型测试集混淆矩阵对比"),
@@ -5456,15 +7071,25 @@ def render_standard_training_page():
                 f"验证策略：{validation_label}",
                 f"成功模型：{len(result['trained_models'])}",
             ]
+            st.session_state["last_training_signature"] = training_signature
             update_medical_outputs()
             mark_step_completed("training")
-            st.success(f"多模型比较完成。推荐模型：{best_model_name}。")
+            task_stage("模型训练完成", f"推荐模型：{best_model_name}。", 80,
+                       selected_model=best_model_name, result_summary_json=rec or {})
+            saved_model = save_best_model_if_requested()
+            if saved_model:
+                st.info(f"模型已保存：{saved_model['model_id']}，可用于后续外部验证。")
+            task_stage("图表生成完成", "模型对比、ROC 与特征重要性图已准备。", 90, status="succeeded")
+            st.success(f"{'多模型比较完成' if len(selected_model_names) > 1 else '模型训练完成'}。当前训练模型：{best_model_name}。")
         except Exception as exc:
+            task_stage("任务失败", str(exc)[:300], 100, status="failed", error_message=str(exc)[:500])
             st.error(f"标准建模训练失败: {exc}")
             st.exception(exc)
 
     metrics_df = st.session_state.get("model_metrics")
     if metrics_df is not None and not metrics_df.empty:
+        st.markdown("### 核心指标概览")
+        render_dashboard_metric_cards(metrics_df, key_prefix="standard_training")
         display_cols = [c for c in [
             "model_name", "cv_sen_mean", "cv_sen_std", "cv_spe_mean", "cv_spe_std", "cv_auc_mean", "cv_auc_std", "cv_f1_mean", "cv_f1_std",
             "test_sen", "test_spe", "test_auc", "test_f1", "test_ACC", "test_Sen", "test_Spe", "test_AUC", "test_F1",
@@ -5486,9 +7111,10 @@ def render_standard_training_page():
                 y=cv_display["cv_auc_mean"],
                 error_y=dict(type="data", array=cv_display["cv_auc_std"]),
                 name="CV AUC mean ± std",
+                marker_color=[color_for_model(name, idx) for idx, name in enumerate(cv_display["model_name"])],
             ))
             fig_cv.update_layout(title="CV AUC 稳定性", xaxis_title="模型", yaxis_title="CV AUC", yaxis_range=[0, 1], template="plotly_white")
-            st.plotly_chart(fig_cv, use_container_width=True, key="standard_cv_auc_stability")
+            render_plotly_chart_card(fig_cv, "CV AUC 稳定性", "展示不同模型在交叉验证中的 AUC 均值与波动情况。", "standard_cv_auc_stability")
             cv_fold_results = st.session_state.get("cv_fold_results")
             if cv_fold_results is not None and not cv_fold_results.empty:
                 with st.expander("查看每折交叉验证结果", expanded=False):
@@ -5496,9 +7122,9 @@ def render_standard_training_page():
         figures = st.session_state.get("figures_dict", {})
         if figures.get("standard_multi_roc") is not None:
             st.caption("ROC 曲线展示的是独立测试集表现，不是 CV 平均 ROC。")
-            st.plotly_chart(figures["standard_multi_roc"], use_container_width=True, key="standard_training_multi_roc")
+            render_plotly_chart_card(figures["standard_multi_roc"], "测试集 ROC 曲线", "ROC 曲线展示的是独立测试集表现，不是 CV 平均 ROC。", "standard_training_multi_roc")
         if figures.get("standard_metric_bars") is not None:
-            st.plotly_chart(figures["standard_metric_bars"], use_container_width=True, key="standard_training_metric_bars")
+            render_plotly_chart_card(figures["standard_metric_bars"], "模型指标对比", "用于比较候选模型在关键指标上的表现。", "standard_training_metric_bars")
         if st.session_state.get("failed_models"):
             with st.expander("查看失败模型", expanded=False):
                 render_dataframe(pd.DataFrame(st.session_state["failed_models"]), key="standard_training_failed_models_done", height=220, hide_index=True)
@@ -5519,6 +7145,8 @@ def render_training_page():
     if df is None or not target_col or not selected_features or not task_type:
         st.info("请先完成医学变量配置和建模配置。")
         return
+    if st.session_state.get("active_training_job_id") and not st.session_state.get("training_completed"):
+        render_job_status(st.session_state.get("active_training_job_id"), load_training_result=True)
     if st.session_state.get("training_completed"):
         success_count = len(st.session_state.get("trained_models") or {})
         fail_count = len(st.session_state.get("failed_models") or [])
@@ -5535,17 +7163,22 @@ def render_training_page():
         )
         if metrics_df is not None:
             st.markdown("### 性能对比摘要")
+            if st.session_state.get("saved_model_id"):
+                st.success(f"模型已保存，模型 ID：{st.session_state['saved_model_id']}。可用于后续外部验证。")
+            render_dashboard_metric_cards(metrics_df, key_prefix="training_done")
             display_cols = [c for c in ["model_name", "Accuracy", "Precision", "Recall", "F1", "ROC-AUC", "AUPRC", "Sensitivity", "Specificity", "PPV", "NPV", "auc_gap", "overfit_risk", "comprehensive_score"] if c in metrics_df.columns]
             render_dataframe(round_numeric_df(metrics_df[display_cols]), key="training_summary_after_done", height=220, hide_index=True)
             render_best_model_selection_panel("training_done")
 
     pending_cfg = st.session_state.get("pending_train_config") or {}
     model_options = CLASSIFICATION_MODELS if task_type == "分类" else REGRESSION_MODELS
-    default_models = ["Logistic Regression", "Random Forest Classifier", "Extra Trees Classifier"] if task_type == "分类" else ["Ridge Regression", "Random Forest Regressor", "Extra Trees Regressor"]
+    default_models = ["Random Forest Classifier"] if task_type == "分类" else ["Random Forest Regressor"]
     tabs = st.tabs(["模型选择", "训练进度", "性能对比", "ROC / PR 曲线"])
     with tabs[0]:
         pending_models = pending_cfg.get("model_names") or [m for m in default_models if m in model_options]
+        st.caption("默认使用随机森林以加快训练；如需模型比较，可手动添加其他模型。")
         selected_model_names = st.multiselect("选择模型", model_options, default=[m for m in pending_models if m in model_options], key="train_model_names")
+        st.checkbox("训练完成后保存当前模型，便于后续外部验证", value=True, key="auto_save_trained_model")
         c1, c2, c3 = st.columns(3)
         speed_mode = c1.selectbox("运行模式", ["快速模式", "标准模式"], index=0 if pending_cfg.get("speed_mode", "快速模式") == "快速模式" else 1, key="speed_mode")
         test_size = c2.slider("测试集比例", 0.1, 0.4, float(pending_cfg.get("test_size", 0.2)), 0.05, key="test_size")
@@ -5673,19 +7306,20 @@ def render_training_page():
 
     with tabs[2]:
         if st.session_state.get("model_metrics") is not None:
+            render_dashboard_metric_cards(st.session_state["model_metrics"], key_prefix="training_tab")
             render_dataframe(safe_display_df(st.session_state["model_metrics"]), key="training_model_metrics", height=300, hide_index=True)
             render_best_model_selection_panel("training_tab")
         if st.session_state.get("cv_summary_df") is not None:
             render_dataframe(safe_display_df(st.session_state["cv_summary_df"]), key="training_cv_summary", height=260, hide_index=True)
         fig = st.session_state.get("figures_dict", {}).get("model_comparison")
         if fig is not None:
-            st.plotly_chart(fig, use_container_width=True, key="chart_model_compare_training")
+            render_plotly_chart_card(fig, "模型比较图", "用于比较候选模型在当前指标下的表现。", "chart_model_compare_training")
     with tabs[3]:
         figures = st.session_state.get("figures_dict", {})
         if figures.get("roc_curve_medical") is not None:
-            st.plotly_chart(figures["roc_curve_medical"], use_container_width=True, key="chart_roc_training")
+            render_plotly_chart_card(figures["roc_curve_medical"], "ROC 曲线", "ROC 曲线用于观察模型区分阳性与阴性样本的能力，AUC 越接近 1 表示区分能力越强。", "chart_roc_training")
         if figures.get("pr_curve") is not None:
-            st.plotly_chart(figures["pr_curve"], use_container_width=True, key="chart_pr_training")
+            render_plotly_chart_card(figures["pr_curve"], "Precision-Recall 曲线", "PR 曲线更关注阳性样本识别表现，适合类别不平衡数据参考。", "chart_pr_training")
         if not figures.get("roc_curve_medical"):
             st.info("当前最佳模型没有概率输出，无法绘制 ROC / PR 曲线。")
 
@@ -5719,7 +7353,7 @@ def render_feature_topk_page(step_id="topk"):
     render_dataframe(safe_display_df(fi.head(20)), key="feature_importance_table", height=330, hide_index=True)
     fig = st.session_state.get("figures_dict", {}).get("feature_importance")
     if fig is not None:
-        st.plotly_chart(fig, use_container_width=True, key="chart_feature_importance_main")
+        render_plotly_chart_card(fig, "特征重要性", "展示当前模型中对预测贡献较高的变量，可用于后续医学解释与特征筛选参考。", "chart_feature_importance_main")
 
     with st.expander("高级：单次 TopK 二次训练", expanded=False):
         topk_options = [str(k) for k in safe_k_candidates] + ["自定义 K"]
@@ -5728,6 +7362,27 @@ def render_feature_topk_page(step_id="topk"):
         topk_mode = st.selectbox("选择 TopK", topk_options, index=default_index, key="topk_mode")
         topk_value = st.number_input("自定义 K", min_value=1, max_value=len(fi), value=default_topk, key="topk_custom") if topk_mode == "自定义 K" else min(int(topk_mode), len(fi))
         if st.button("使用 TopK 重新训练", key="btn_topk_retrain"):
+            cfg = st.session_state.get("train_config") or {}
+            training_df, _ = current_training_dataframe()
+            if training_df is None or not selected_model_name:
+                st.error("缺少训练数据或当前最佳模型，无法提交 TopK job。")
+            else:
+                job = create_training_job_from_session(
+                    training_df,
+                    fi.sort_values("rank").head(int(topk_value))["feature"].tolist(),
+                    st.session_state["target_column"],
+                    st.session_state["current_task_type"],
+                    [selected_model_name],
+                    cfg.get("test_size", 0.2),
+                    mode="topk_retrain",
+                    speed_mode=cfg.get("speed_mode", "快速模式"),
+                    top_k=int(topk_value),
+                    feature_importance_records=fi.to_dict(orient="records"),
+                    training_source="topk_retrain",
+                )
+                st.success(f"TopK 重训任务已提交，Job ID：{job['job_id']}。")
+                render_job_status(job["job_id"], load_training_result=True)
+                return
             try:
                 cfg = st.session_state["train_config"]
                 training_df, _ = current_training_dataframe()
@@ -5767,6 +7422,23 @@ def render_feature_topk_page(step_id="topk"):
         if training_df is None or not model_names or not candidates:
             st.error("缺少训练数据、模型或 TopK 候选列表。")
         else:
+            job = create_training_job_from_session(
+                training_df,
+                fi["feature"].dropna().astype(str).tolist(),
+                st.session_state["target_column"],
+                st.session_state["current_task_type"],
+                model_names,
+                cfg.get("test_size", 0.2),
+                mode="advanced_feature_search",
+                speed_mode=cfg.get("speed_mode", "快速模式"),
+                topk_candidates=candidates,
+                recommend_metric=recommend_metric,
+                feature_importance_records=fi.to_dict(orient="records"),
+                training_source="topk_search",
+            )
+            st.success(f"TopK 搜索任务已提交，Job ID：{job['job_id']}。")
+            render_job_status(job["job_id"], load_training_result=True)
+            return
             rows = []
             delta_rows = []
             progress = st.progress(0)
@@ -5872,9 +7544,9 @@ def render_feature_topk_page(step_id="topk"):
             if st.session_state.get("topk_delta_df") is not None:
                 render_dataframe(round_numeric_df(safe_display_df(st.session_state["topk_delta_df"]), 4), key="topk_delta_result", height=300, hide_index=True)
     if st.session_state.get("figures_dict", {}).get("topk_search_trend") is not None:
-        st.plotly_chart(st.session_state["figures_dict"]["topk_search_trend"], use_container_width=True, key="chart_topk_search_trend")
+        render_plotly_chart_card(st.session_state["figures_dict"]["topk_search_trend"], "TopK 特征搜索趋势", "展示不同 TopK 特征数量下模型性能的变化。", "chart_topk_search_trend")
     if st.session_state.get("figures_dict", {}).get("topk_reduction_delta") is not None:
-        st.plotly_chart(st.session_state["figures_dict"]["topk_reduction_delta"], use_container_width=True, key="chart_topk_reduction_delta")
+        render_plotly_chart_card(st.session_state["figures_dict"]["topk_reduction_delta"], "TopK 简化收益", "展示减少特征数量后模型性能相对全特征模型的变化。", "chart_topk_reduction_delta")
 
 
 def render_best_model_page():
@@ -5922,19 +7594,56 @@ def render_feature_selection_page():
         st.error(f"无法重新构建推荐模型 {best_model_name}，请返回训练步骤重新选择模型。")
         return
     pipeline, _, _ = build_standard_model_pipeline(best_model_name, estimator, X_train[final_model_features])
-    c1, c2, c3, c4 = st.columns(4)
+    c1, c2, c3 = st.columns(3)
     min_features = c1.number_input("最小特征数", min_value=1, max_value=max(1, len(final_model_features)), value=min(2, len(final_model_features)), step=1, key="fs_min_features")
     max_features = c2.number_input("最大特征数", min_value=int(min_features), max_value=max(1, len(final_model_features)), value=len(final_model_features), step=1, key="fs_max_features")
-    target_metric = c3.selectbox("目标指标", ["Sen", "AUC", "F1", "Balanced Accuracy"], key="fs_target_metric")
+    metric_options = {
+        "AUROC": "AUC",
+        "AUPRC": "AUPRC",
+        "Accuracy": "ACC",
+        "F1": "F1",
+        "Sensitivity / Sen": "Sen",
+        "Specificity / Spe": "Spe",
+        "Balanced Accuracy": "Balanced Accuracy",
+    }
+    target_metric_label = c3.selectbox("目标指标", list(metric_options.keys()), index=0, key="fs_target_metric_label")
+    target_metric = metric_options[target_metric_label]
+    c4, c5 = st.columns([1.05, 1.4])
     prefer_fewer = c4.checkbox("性能接近时特征更少优先", value=True, key="fs_prefer_fewer")
-    cv_folds = st.selectbox("训练集内部 CV 折数", [3, 5], index=0, key="fs_cv_folds")
+    c4.caption("当多个特征组合性能差异很小时，优先选择更少特征，便于临床解释和后续验证。")
+    cv_label = c5.selectbox("训练集内部 CV 折数（可选）", ["不使用内部 CV", "3 折", "5 折", "10 折"], index=0, key="fs_cv_folds_label")
+    cv_folds = {"不使用内部 CV": None, "3 折": 3, "5 折": 5, "10 折": 10}[cv_label]
     if st.button("运行 RFE + 前向选择", key="btn_run_rfe_forward", type="primary"):
+        train_cfg = st.session_state.get("train_config") or {}
+        train_cfg["feature_selection_cv_folds"] = cv_folds or 0
+        st.session_state["train_config"] = train_cfg
+        training_df, _ = current_training_dataframe()
+        job = create_training_job_from_session(
+            training_df,
+            final_model_features,
+            st.session_state["target_column"],
+            "分类",
+            [best_model_name],
+            (st.session_state.get("train_config") or {}).get("test_size", 0.2),
+            mode="rfe_selection",
+            best_model_name=best_model_name,
+            min_features=int(min_features),
+            max_features=int(max_features),
+            target_metric=target_metric,
+            prefer_fewer=bool(prefer_fewer),
+            cv_folds=int(cv_folds or 0),
+            random_state=(st.session_state.get("train_config") or {}).get("random_state", 42),
+            training_source="feature_selection",
+        )
+        st.success(f"RFE / Forward 特征筛选任务已提交，Job ID：{job['job_id']}。")
+        render_job_status(job["job_id"], load_training_result=True)
+        return
         st.markdown("### 特征筛选运行进度")
         total_units, rfe_steps, forward_steps = estimate_feature_selection_units(
             len(final_model_features),
             int(min_features),
             int(max_features),
-            int(cv_folds),
+            cv_folds,
         )
         progress_bar = st.progress(0)
         stage_bar = st.progress(0)
@@ -5949,10 +7658,10 @@ def render_feature_selection_page():
             log_box,
             total_units,
         )
-        status_box.info(
-            f"准备运行 RFE + 前向选择：RFE {rfe_steps} 步，Forward {forward_steps} 步，"
-            f"预计 CV 评估单元 {total_units} 个。"
-        )
+        if cv_folds:
+            status_box.info(f"准备运行 RFE + 前向选择：RFE {rfe_steps} 步，Forward {forward_steps} 步，预计 CV 评估单元 {total_units} 个。")
+        else:
+            status_box.info(f"准备运行 RFE + 前向选择：RFE {rfe_steps} 步，Forward {forward_steps} 步。当前未启用训练集内部 CV，将使用训练/测试划分进行评估。")
         try:
             rfe_df, rfe_best = run_rfe_selection(
                 pipeline,
@@ -5963,7 +7672,7 @@ def render_feature_selection_page():
                 int(max_features),
                 target_metric,
                 prefer_fewer,
-                int(cv_folds),
+                cv_folds,
                 st.session_state.get("train_config", {}).get("random_state", 42),
                 progress_callback=progress_callback,
             )
@@ -5976,7 +7685,7 @@ def render_feature_selection_page():
                 int(max_features),
                 target_metric,
                 prefer_fewer,
-                int(cv_folds),
+                cv_folds,
                 st.session_state.get("train_config", {}).get("random_state", 42),
                 progress_callback=progress_callback,
             )
@@ -6060,27 +7769,27 @@ def render_feature_selection_page():
     if fs.get("rfe") is not None:
         st.markdown("### RFE 过程表")
         render_dataframe(round_numeric_df(fs["rfe"].drop(columns=["features"], errors="ignore"), 4), key="rfe_process_table", height=260, hide_index=True)
-        st.plotly_chart(plot_feature_selection_trend(fs["rfe"], "RFE 性能趋势"), use_container_width=True, key="rfe_trend_chart")
-        st.plotly_chart(plot_feature_selection_heatmap(fs["rfe"], "RFE 指标热力图"), use_container_width=True, key="rfe_heatmap_chart")
+        render_plotly_chart_card(plot_feature_selection_trend(fs["rfe"], "RFE 性能趋势"), "RFE 性能趋势", "展示递归特征消除过程中不同特征数量下的模型表现。", "rfe_trend_chart")
+        render_plotly_chart_card(plot_feature_selection_heatmap(fs["rfe"], "RFE 指标热力图"), "RFE 指标热力图", "用于比较不同特征数量下多个评价指标的变化。", "rfe_heatmap_chart")
     if fs.get("forward") is not None:
         st.markdown("### Forward Selection 过程表")
         render_dataframe(round_numeric_df(fs["forward"].drop(columns=["features"], errors="ignore"), 4), key="forward_process_table", height=260, hide_index=True)
-        st.plotly_chart(plot_feature_selection_trend(fs["forward"], "Forward Selection 性能趋势"), use_container_width=True, key="forward_trend_chart")
-        st.plotly_chart(plot_feature_selection_heatmap(fs["forward"], "Forward Selection 指标热力图"), use_container_width=True, key="forward_heatmap_chart")
+        render_plotly_chart_card(plot_feature_selection_trend(fs["forward"], "Forward Selection 性能趋势"), "Forward Selection 性能趋势", "展示前向选择逐步加入变量后模型表现的变化。", "forward_trend_chart")
+        render_plotly_chart_card(plot_feature_selection_heatmap(fs["forward"], "Forward Selection 指标热力图"), "Forward Selection 指标热力图", "用于观察不同特征组合在多个指标上的表现。", "forward_heatmap_chart")
     chosen = st.session_state.get("final_feature_selection")
     if chosen:
         st.markdown("### 最终推荐特征子集")
         c1, c2, c3 = st.columns(3)
         c1.metric("筛选方法", chosen.get("method", ""))
         c2.metric("最终特征数", len(chosen.get("features", [])))
-        c3.metric("目标指标", target_metric)
+        c3.metric("目标指标", target_metric_label if "target_metric_label" in locals() else target_metric)
         st.caption(st.session_state.get("final_selection_reason"))
         render_dataframe(pd.DataFrame({"最终特征": chosen.get("features", [])}), key="final_selected_features_table", height=260, hide_index=True)
         figs = st.session_state.get("figures_dict", {})
         if figs.get("final_test_roc") is not None:
-            st.plotly_chart(figs["final_test_roc"], use_container_width=True, key="final_selection_test_roc")
+            render_plotly_chart_card(figs["final_test_roc"], "最终模型测试集 ROC 曲线", "ROC 曲线用于观察模型区分阳性与阴性样本的能力，AUC 越接近 1 表示区分能力越强。", "final_selection_test_roc")
         if figs.get("final_test_cm") is not None:
-            st.plotly_chart(figs["final_test_cm"], use_container_width=True, key="final_selection_test_cm")
+            render_plotly_chart_card(figs["final_test_cm"], "最终模型测试集混淆矩阵", "混淆矩阵展示不同真实类别被模型预测为各类别的数量。", "final_selection_test_cm", narrow=True, height=420)
 
 
 def render_model_compare_page():
@@ -6094,6 +7803,7 @@ def render_model_compare_page():
     st.markdown("### 核心验证指标")
     st.caption("以下指标按当前结果来源显示；train_auc 仅用于过拟合诊断。")
     split_metrics = build_split_metrics_table(metrics_df, split)
+    render_dashboard_metric_cards(split_metrics, key_prefix="model_compare")
     render_dataframe(round_numeric_df(split_metrics, 4), key="model_compare_core_metrics", height=260, hide_index=True)
     st.markdown("### 过拟合诊断指标")
     render_overfit_diagnostics(metrics_df, "model_compare_page")
@@ -6116,9 +7826,10 @@ def render_model_compare_page():
                 y=cv_display["cv_auc_mean"],
                 error_y=dict(type="data", array=cv_display["cv_auc_std"]),
                 name="CV AUC mean ± std",
+                marker_color=[color_for_model(name, idx) for idx, name in enumerate(cv_display["model_name"])],
             ))
             fig_cv.update_layout(title="CV AUC 稳定性", xaxis_title="模型", yaxis_title="CV AUC", yaxis_range=[0, 1], template="plotly_white")
-            st.plotly_chart(fig_cv, use_container_width=True, key="model_compare_cv_auc_stability")
+            render_plotly_chart_card(fig_cv, "CV AUC 稳定性", "展示不同模型在交叉验证中的 AUC 均值与波动情况。", "model_compare_cv_auc_stability")
             cv_fold_results = st.session_state.get("cv_fold_results")
             if cv_fold_results is not None and not cv_fold_results.empty:
                 with st.expander("查看每折交叉验证结果", expanded=False):
@@ -6126,11 +7837,11 @@ def render_model_compare_page():
         figures = st.session_state.get("figures_dict", {})
         if figures.get("standard_multi_roc") is not None:
             st.caption("ROC 曲线展示的是独立测试集表现，不是 CV 平均 ROC。")
-            st.plotly_chart(figures["standard_multi_roc"], use_container_width=True, key="model_compare_standard_multi_roc")
+            render_plotly_chart_card(figures["standard_multi_roc"], "测试集 ROC 曲线", "ROC 曲线展示的是独立测试集表现，不是 CV 平均 ROC。", "model_compare_standard_multi_roc")
         if figures.get("standard_multi_cm") is not None:
-            st.plotly_chart(figures["standard_multi_cm"], use_container_width=True, key="model_compare_standard_multi_cm")
+            render_plotly_chart_card(figures["standard_multi_cm"], "多模型混淆矩阵", "对比候选模型在测试集上的分类结果分布。", "model_compare_standard_multi_cm", height=460)
         if figures.get("standard_metric_bars") is not None:
-            st.plotly_chart(figures["standard_metric_bars"], use_container_width=True, key="model_compare_standard_metric_bars")
+            render_plotly_chart_card(figures["standard_metric_bars"], "模型指标对比", "用于比较候选模型在关键指标上的表现。", "model_compare_standard_metric_bars")
 
 
 def render_medical_eval_page():
@@ -6216,19 +7927,19 @@ def render_medical_eval_page():
             if st.session_state.get("threshold_confusion_matrix_df") is not None:
                 st.markdown("### 阈值应用后的混淆矩阵")
                 render_dataframe(st.session_state["threshold_confusion_matrix_df"], key="threshold_cm_table", height=180)
-                st.plotly_chart(plot_confusion_matrix(st.session_state["threshold_confusion_matrix_df"]), use_container_width=True, key="chart_threshold_confusion_matrix")
+                render_plotly_chart_card(plot_confusion_matrix(st.session_state["threshold_confusion_matrix_df"]), "阈值应用后的混淆矩阵", "展示当前阈值下真实类别与预测类别的对应数量。", "chart_threshold_confusion_matrix", narrow=True, height=420)
             if st.session_state.get("threshold_comparison_df") is not None:
                 st.markdown("### 默认阈值 0.5 vs 当前阈值")
                 render_dataframe(round_numeric_df(st.session_state["threshold_comparison_df"]), key="threshold_compare_table", height=180, hide_index=True)
             if y_prob is not None:
-                st.plotly_chart(plot_threshold_sens_spec(threshold_df), use_container_width=True, key="chart_threshold_sens_spec")
-                st.plotly_chart(plot_threshold_ppv_npv(threshold_df), use_container_width=True, key="chart_threshold_ppv_npv")
+                render_plotly_chart_card(plot_threshold_sens_spec(threshold_df), "阈值-Sensitivity/Specificity 曲线", "用于观察不同判定阈值下敏感度和特异度的变化。", "chart_threshold_sens_spec")
+                render_plotly_chart_card(plot_threshold_ppv_npv(threshold_df), "阈值-PPV/NPV 曲线", "用于观察不同判定阈值下阳性预测值和阴性预测值的变化。", "chart_threshold_ppv_npv")
     elif active == "校准曲线":
         fig = st.session_state.get("figures_dict", {}).get("calibration_curve")
         if fig is None:
             st.info("当前模型不支持概率预测，无法进行校准分析。")
         else:
-            st.plotly_chart(fig, use_container_width=True, key="chart_calibration_initial")
+            render_plotly_chart_card(fig, "校准曲线", "校准曲线用于观察预测概率与实际发生率的一致性。", "chart_calibration_initial")
             clinical = st.session_state.get("clinical_metrics") or {}
             st.metric("Brier Score", "N/A" if pd.isna(clinical.get("Brier Score", np.nan)) else f"{clinical['Brier Score']:.4f}")
     elif active == "DCA":
@@ -6237,7 +7948,138 @@ def render_medical_eval_page():
             if fig is None:
                 st.info("当前模型不支持概率预测，无法计算 DCA。")
             else:
-                st.plotly_chart(fig, use_container_width=True, key="chart_dca_initial")
+                render_plotly_chart_card(fig, "DCA 曲线", "DCA 曲线用于评估不同阈值下模型辅助决策的净获益。", "chart_dca_initial")
+
+
+def render_saved_model_external_validation():
+    user = current_user()
+    if st.session_state.get("active_external_validation_job_id"):
+        render_job_status(st.session_state.get("active_external_validation_job_id"), load_training_result=False)
+    models = model_service.list_models(user_id=user.get("id"), is_admin=False)
+    if not models:
+        st.info("暂无已保存模型。请先完成一次训练并保存模型。")
+        return
+    default_id = st.session_state.get("selected_saved_model_id")
+    default_index = next((idx for idx, row in enumerate(models) if row["model_id"] == default_id), 0)
+    selected = st.selectbox(
+        "我的已保存模型",
+        models,
+        index=default_index,
+        format_func=lambda row: f"{row['model_id']} · {row['model_name']} · {row.get('target_column') or ''} · {row.get('original_filename') or ''}",
+        key="external_saved_model_select",
+    )
+    pipeline, metadata, row = model_service.load_model_bundle(selected["model_id"], user_id=user.get("id"), is_admin=False)
+    feature_cols = metadata.get("feature_columns") or json.loads(row.get("feature_columns_json") or "[]")
+    st.info(f"使用模型：{metadata.get('model_name')}；训练任务：{metadata.get('task_id')}；训练时间：{metadata.get('created_at')}")
+    external_file = st.file_uploader("上传外部验证数据", type=["xlsx", "xls", "csv"], accept_multiple_files=False, key="saved_model_external_uploader")
+    if external_file is None:
+        return
+    external_sheet = None
+    if external_file.name.lower().endswith((".xlsx", ".xls")):
+        external_sheet = st.selectbox("选择外部验证工作表 sheet", get_excel_sheet_names(external_file), key="saved_external_sheet")
+    external_df = load_uploaded_file(external_file, sheet_name=external_sheet)
+    target_col = metadata.get("target_column")
+    target_options = ["无"] + external_df.columns.tolist()
+    default_target = target_col if target_col in external_df.columns else "无"
+    external_target_col = st.selectbox(
+        "外部验证集目标列（可选）",
+        target_options,
+        index=target_options.index(default_target) if default_target in target_options else 0,
+        key="saved_external_target_col",
+    )
+    missing = [col for col in feature_cols if col not in external_df.columns]
+    extra = [col for col in external_df.columns if col not in feature_cols and col != external_target_col]
+    if missing:
+        st.error("外部验证数据缺少以下训练特征：" + "、".join(missing))
+        return
+    if extra:
+        st.info("检测到外部数据包含额外列，系统仅使用训练模型所需特征进行验证。")
+    if st.button("提交外部验证任务", key="btn_submit_saved_external_job", type="primary", use_container_width=True):
+        folder = Path(storage_service.build_job_output_dir(user_id=user.get("id"), job_id=f"external_{int(time.time())}_{os.getpid()}")["local_path"])
+        folder.mkdir(parents=True, exist_ok=True)
+        input_path = folder / "external_df.joblib"
+        joblib.dump(external_df, input_path)
+        job = cloud_jobs.create_external_validation_job(
+            user_id=user.get("id"),
+            input_file_path=str(input_path),
+            model_id=selected["model_id"],
+            target_column=None if external_target_col in {"无", "鏃?"} else external_target_col,
+            config={"external_filename": external_file.name, "external_sheet": external_sheet},
+        )
+        st.session_state["active_external_validation_job_id"] = job["job_id"]
+        st.success(f"外部验证任务已提交，Job ID：{job['job_id']}。请由 school_worker 执行。")
+        render_job_status(job["job_id"], load_training_result=False)
+        return
+    st.info("点击提交后，外部验证将由 worker 异步执行；不会重新训练模型，也不会在外部验证集上重新 fit 预处理步骤。")
+    return
+    X_external = external_df[feature_cols].copy()
+    pred = pd.Series(pipeline.predict(X_external), name="prediction")
+    pred_df = pd.DataFrame({"prediction": pred})
+    y_prob = None
+    if hasattr(pipeline, "predict_proba"):
+        try:
+            proba = pipeline.predict_proba(X_external)
+            if getattr(proba, "ndim", 1) == 2 and proba.shape[1] > 1:
+                y_prob = proba[:, 1]
+                pred_df["prediction_probability"] = y_prob
+        except Exception:
+            pass
+    elif hasattr(pipeline, "decision_function"):
+        try:
+            y_prob = pipeline.decision_function(X_external)
+            pred_df["prediction_score"] = y_prob
+        except Exception:
+            pass
+
+    has_target = external_target_col != "无"
+    if has_target:
+        label_mapping = metadata.get("label_mapping") or {}
+        reverse = {str(v): int(k) for k, v in label_mapping.items()} if label_mapping else {}
+        raw_y = external_df[external_target_col]
+        if reverse:
+            unknown = sorted(set(raw_y.dropna().astype(str)) - set(reverse.keys()))
+            if unknown:
+                st.error("外部验证标签出现训练时未见过的取值：" + "、".join(unknown))
+                return
+            y_true = raw_y.astype(str).map(reverse).astype(int)
+        else:
+            y_true = pd.Series(raw_y).astype(int)
+        pred_df.insert(0, "y_true", y_true.reset_index(drop=True))
+        pred_df["y_pred"] = pred.astype(int).reset_index(drop=True)
+        metrics_ext = compute_binary_clinical_metrics(pred_df["y_true"], pred_df["y_pred"], y_prob)
+        if y_prob is not None:
+            try:
+                metrics_ext["ROC-AUC"] = roc_auc_score(pred_df["y_true"], y_prob)
+                metrics_ext["AUPRC"] = average_precision_score(pred_df["y_true"], y_prob)
+            except Exception:
+                pass
+        cm_ext = build_confusion_matrix_df(pred_df["y_true"], pred_df["y_pred"])
+        st.session_state["external_metrics"] = metrics_ext
+        st.session_state["external_confusion_matrix_df"] = cm_ext
+        st.session_state["external_labeled_result_df"] = pred_df
+        st.session_state["external_predictions_df"] = export_external_predictions(pred_df, external_df)
+        st.session_state["external_validation_result"] = {
+            "status": "completed",
+            "source": "saved_model",
+            "model_id": selected["model_id"],
+            "metrics": metrics_ext,
+            "target_col": external_target_col,
+        }
+        render_dataframe(round_numeric_df(pd.DataFrame([{"指标": k, "值": v} for k, v in metrics_ext.items()]), 4), key="saved_external_metrics", height=280, hide_index=True)
+        render_plotly_chart_card(plot_confusion_matrix(cm_ext), "已保存模型外部验证混淆矩阵", "使用已保存模型直接预测外部数据，未重新训练。", "saved_external_cm", narrow=True, height=420)
+        if y_prob is not None:
+            render_plotly_chart_card(plot_roc_curve_medical(pred_df["y_true"], y_prob), "已保存模型外部验证 ROC 曲线", "模型曲线为实线，参考线为虚线。", "saved_external_roc")
+    else:
+        st.session_state["external_predictions_df"] = export_external_predictions(pred_df, external_df)
+        st.session_state["external_validation_result"] = {
+            "status": "predicted_without_target",
+            "source": "saved_model",
+            "model_id": selected["model_id"],
+            "message": "当前外部数据未包含真实结局，仅输出预测结果。",
+        }
+        st.info("当前外部数据未包含真实结局，仅输出预测结果。")
+    render_dataframe(st.session_state["external_predictions_df"].head(100), key="saved_external_predictions", height=320)
+    mark_step_completed("external")
 
 
 def render_external_page():
@@ -6245,6 +8087,19 @@ def render_external_page():
         render_clinical_metabolomics_external_page()
         return
     render_step_intro("external")
+    source = st.radio(
+        "外部验证方式",
+        ["使用当前训练结果进行外部验证", "使用已保存模型进行外部验证"],
+        horizontal=True,
+        key="external_model_source",
+    )
+    if source == "使用已保存模型进行外部验证":
+        render_saved_model_external_validation()
+        return
+    st.info("外部验证已切换为异步任务模式。请先保存模型，并选择“使用已保存模型进行外部验证”；页面不会再同步执行外部验证。")
+    if st.session_state.get("saved_model_id"):
+        st.session_state["selected_saved_model_id"] = st.session_state.get("saved_model_id")
+    return
     if not st.session_state.get("has_results"):
         st.info("请先完成模型训练，再决定是否使用外部验证集。")
         return
@@ -6268,7 +8123,10 @@ def render_external_page():
         st.info("请上传外部验证集；如果本次不做外部验证，请选择“暂不使用”。")
         return
     try:
-        external_df = load_uploaded_file(external_file)
+        external_sheet = None
+        if external_file.name.lower().endswith((".xlsx", ".xls")):
+            external_sheet = st.selectbox("选择外部验证工作表 sheet", get_excel_sheet_names(external_file), key="external_selected_sheet")
+        external_df = load_uploaded_file(external_file, sheet_name=external_sheet)
         feature_cols = get_final_model_features() if st.session_state.get("task_mode") == "standard" else st.session_state["feature_columns"]
         target_col = st.session_state["target_column"]
         original_target = st.session_state.get("original_target_column")
@@ -6347,24 +8205,32 @@ def render_external_page():
             st.session_state["_prefer_external_result_view"] = True
             figures = st.session_state.get("figures_dict", {})
             mark_step_completed("external")
+            if not st.session_state.get("external_event_recorded"):
+                task_stage("外部验证完成", f"外部验证完成，目标列：{external_target_col}。", 94,
+                           used_external_validation=1, result_summary_json=metrics_ext)
+                record_feature_use("外部验证", "完成验证", "外部验证", {"sheet": external_sheet})
+                st.session_state["external_event_recorded"] = True
             core_keys = ["Accuracy", "Precision", "Recall", "Sensitivity", "Specificity", "F1", "F1-score", "ROC-AUC", "AUPRC", "Balanced Accuracy"]
             overfit_keys = ["train_auc", "valid_auc", "external_auc", "train_external_gap"]
             render_dataframe(round_numeric_df(pd.DataFrame([{"指标": k, "值": metrics_ext.get(k)} for k in core_keys if k in metrics_ext]), 4), key="external_metrics", height=300, hide_index=True)
             render_dataframe(round_numeric_df(pd.DataFrame([{"指标": k, "值": metrics_ext.get(k)} for k in overfit_keys if k in metrics_ext]), 4), key="external_overfit_metrics", height=180, hide_index=True)
             if cm_ext is not None:
                 figures["external_confusion_matrix"] = plot_confusion_matrix(cm_ext) if st.session_state.get("task_mode") != "standard" else plot_standard_confusion_matrix(cm_ext, "外部验证集混淆矩阵")
-                st.plotly_chart(figures["external_confusion_matrix"], use_container_width=True, key="chart_confusion_matrix_external")
+                render_plotly_chart_card(figures["external_confusion_matrix"], "外部验证集混淆矩阵", "混淆矩阵展示外部验证集中不同真实类别被模型预测为各类别的数量。", "chart_confusion_matrix_external", narrow=True, height=420)
             if y_prob is not None:
                 figures["external_roc_curve"] = plot_roc_curve_medical(pred_df["y_true"], y_prob) if st.session_state.get("task_mode") != "standard" else plot_standard_roc_curve({"y_true": pred_df["y_true"], "y_score": y_prob}, "外部验证集 ROC 曲线")
                 figures["external_pr_curve"] = plot_pr_curve(pred_df["y_true"], y_prob)
-                st.plotly_chart(figures["external_roc_curve"], use_container_width=True, key="chart_roc_external")
-                st.plotly_chart(figures["external_pr_curve"], use_container_width=True, key="chart_pr_external")
+                c_roc, c_pr = st.columns(2)
+                with c_roc:
+                    render_plotly_chart_card(figures["external_roc_curve"], "外部验证集 ROC 曲线", "ROC 曲线用于观察模型在外部验证集中区分阳性与阴性样本的能力。", "chart_roc_external")
+                with c_pr:
+                    render_plotly_chart_card(figures["external_pr_curve"], "外部验证集 Precision-Recall 曲线", "PR 曲线更关注外部验证集中阳性样本识别表现。", "chart_pr_external")
                 figures["external_calibration_curve"] = plot_calibration_curve(pred_df["y_true"], y_prob)
-                st.plotly_chart(figures["external_calibration_curve"], use_container_width=True, key="chart_calibration_external")
+                render_plotly_chart_card(figures["external_calibration_curve"], "外部验证集校准曲线", "校准曲线用于观察预测概率与实际发生率的一致性。", "chart_calibration_external")
                 dca_df = calculate_net_benefit(pred_df["y_true"], y_prob, np.round(np.arange(0.01, 1.0, 0.01), 2))
                 figures["external_dca_curve"] = plot_dca_curve(dca_df)
-                st.plotly_chart(figures["external_dca_curve"], use_container_width=True, key="chart_dca_external")
-                st.plotly_chart(plot_probability_distribution(pred_df), use_container_width=True, key="chart_external_prob_dist")
+                render_plotly_chart_card(figures["external_dca_curve"], "外部验证集 DCA 曲线", "DCA 曲线用于评估不同阈值下模型辅助决策的净获益。", "chart_dca_external")
+                render_plotly_chart_card(plot_probability_distribution(pred_df), "外部验证集预测概率分布", "展示外部验证集中模型输出概率的分布情况。", "chart_external_prob_dist")
             st.session_state["figures_dict"] = figures
             render_dataframe(st.session_state["external_distribution_df"], key="external_distribution", height=330, hide_index=True)
             if "分布差异提示" in st.session_state["external_distribution_df"] and (st.session_state["external_distribution_df"]["分布差异提示"] == "明显差异").any():
@@ -6379,12 +8245,15 @@ def render_external_page():
             st.session_state["external_validation_result"] = {"status": "predicted_without_target", "message": "当前外部验证集不包含目标列，因此无法计算验证指标，仅输出预测结果。"}
             st.session_state["_prefer_default_result_view"] = True
             mark_step_completed("external")
+            if not st.session_state.get("external_event_recorded"):
+                task_stage("外部验证完成", "外部数据无目标列，已生成预测结果。", 94, used_external_validation=1)
+                st.session_state["external_event_recorded"] = True
             prob_cols = [c for c in pred_df.columns if "probability" in c]
             if prob_cols:
                 fig = go.Figure()
                 fig.add_trace(go.Histogram(x=pred_df[prob_cols[-1]], nbinsx=30, name="预测概率"))
                 fig.update_layout(title="外部数据预测概率分布（非验证指标）", xaxis_title="预测概率", yaxis_title="样本数", template="plotly_white")
-                st.plotly_chart(fig, use_container_width=True, key="chart_external_unlabeled_prob")
+                render_plotly_chart_card(fig, "外部数据预测概率分布", "当前外部数据未提供目标列，因此仅展示预测概率分布，不计算验证指标。", "chart_external_unlabeled_prob")
         render_dataframe(safe_display_df(st.session_state["external_predictions_df"]), key="external_predictions", height=320)
         csv_data = st.session_state["external_predictions_df"].to_csv(index=False).encode("utf-8-sig")
         st.download_button("下载外部测试集预测 CSV", data=csv_data, file_name=f"{EXPORT_PREFIX}_external_predictions.csv", mime="text/csv")
@@ -6425,6 +8294,7 @@ def render_export_page():
     split = render_result_view_selector("report")
     st.markdown("### 模型对比结果")
     split_table = build_split_metrics_table(metrics_df, split)
+    render_dashboard_metric_cards(split_table, key_prefix="report")
     render_dataframe(round_numeric_df(split_table, 4), key="report_model_core_metrics", height=230, hide_index=True)
     core_table, overfit_table, sample_table = simplify_model_metric_tables(metrics_df)
     with st.expander("查看过拟合诊断与样本状态", expanded=True):
@@ -6453,14 +8323,42 @@ def render_export_page():
             render_dataframe(round_numeric_df(result_df[show_cols].head(30), 4), key="report_cm_feature_count", height=300, hide_index=True)
 
     st.markdown("### 报告生成状态")
+    st.markdown("### 报告内容选择")
+    st.multiselect(
+        "选择报告中输出的数据集结果",
+        ["训练集", "测试集", "外部验证集"],
+        default=["训练集", "测试集"] + (["外部验证集"] if st.session_state.get("external_metrics") is not None else []),
+        key="report_dataset_sections",
+    )
     c1, c2, c3, c4 = st.columns(4)
     c1.metric("模型训练", "已完成" if st.session_state.get("training_completed") else "未完成")
     c2.metric("阈值评估", "已完成" if st.session_state.get("final_threshold") or st.session_state.get("applied_threshold") else "未完成")
     c3.metric("TopK 搜索", "已完成" if st.session_state.get("topk_search_result_df") is not None else "未完成")
     external_done = st.session_state.get("external_metrics") is not None
     c4.metric("外部验证", "已完成" if external_done else ("已跳过" if "external" in st.session_state.get("skipped_steps", set()) else "未完成"))
+    if st.session_state.get("active_report_job_id"):
+        render_job_status(st.session_state.get("active_report_job_id"), load_training_result=False)
 
     if st.button("生成完整医学分析报告", key="btn_generate_full_report", type="primary", use_container_width=True):
+        source_result = None
+        active_job = cloud_jobs.get_job(st.session_state.get("active_training_job_id")) if st.session_state.get("active_training_job_id") else None
+        if active_job:
+            source_result = active_job.get("result_json_path")
+        report_job = cloud_jobs.create_report_generation_job(
+            user_id=current_user().get("id"),
+            training_job_id=st.session_state.get("active_training_job_id"),
+            external_validation_job_id=st.session_state.get("active_external_validation_job_id"),
+            source_result_json_path=source_result,
+            config={
+                "best_model_name": st.session_state.get("best_model_name"),
+                "dataset_info": st.session_state.get("dataset_info"),
+                "task_info": st.session_state.get("task_info"),
+            },
+        )
+        st.session_state["active_report_job_id"] = report_job["job_id"]
+        st.success(f"报告生成任务已提交，Job ID：{report_job['job_id']}。请由 school_worker 执行。")
+        render_job_status(report_job["job_id"], load_training_result=False)
+        return
         steps = [
             "收集分析状态", "整理数据质控结果", "写入模型训练方法", "写入医学指标和阈值结果", "导出 ROC / PR / 校准 / DCA 图片",
             "写入 TopK 搜索结果", "写入外部验证结果", "生成 Word 文件", "生成 Excel 结果", "完成"
@@ -6470,6 +8368,9 @@ def render_export_page():
         figure_paths = None
         status_lines = []
         try:
+            ensure_platform_task(st.session_state.get("original_target_column") or st.session_state.get("target_column"),
+                                 st.session_state.get("feature_columns"), (st.session_state.get("train_config") or {}).get("model_names"))
+            record_feature_use("报告导出", "生成完整报告", "报告导出")
             for idx, label in enumerate(steps, start=1):
                 status_lines.append(f"{idx}. {label}")
                 log.text("\n".join(status_lines))
@@ -6479,8 +8380,9 @@ def render_export_page():
                         figure_paths, _ = save_plotly_figures(st.session_state["figures_dict"])
                     except Exception as exc:
                         st.info(f"图表导出失败，报告将跳过部分图片: {exc}")
+                    task_stage("图表生成完成", "报告图表文件生成完成。", 94)
                 elif label == "生成 Word 文件":
-                    doc_name = f"{EXPORT_PREFIX}_medical_analysis_report.docx"
+                    doc_name = f"{EXPORT_PREFIX}_Report_{time.strftime('%Y%m%d_%H%M')}.docx"
                     doc_path = os.path.join(output_dir, doc_name)
                     topk_result = st.session_state.get("topk_retrain_result") or {}
                     report_fi = normalize_feature_importance_df(
@@ -6527,6 +8429,7 @@ def render_export_page():
                         threshold_metrics=st.session_state.get("threshold_metrics"),
                         threshold_comparison_df=st.session_state.get("threshold_compare_table") if st.session_state.get("threshold_compare_table") is not None else st.session_state.get("threshold_comparison_df"),
                         external_metrics=st.session_state.get("external_metrics"),
+                        external_predictions_df=st.session_state.get("external_predictions_df"),
                         sample_risk=st.session_state.get("sample_risk"),
                         data_source_status=st.session_state.get("data_source_status"),
                         preprocessing_used_for_training=bool(st.session_state.get("preprocessing_applied")),
@@ -6534,15 +8437,18 @@ def render_export_page():
                         training_log=st.session_state.get("training_log"),
                         selected_models=(st.session_state.get("train_config") or {}).get("model_names"),
                         feature_columns=sanitize_feature_columns(report_features, st.session_state.get("target_column")),
-                        target_column=st.session_state.get("target_column"),
+                        target_column=st.session_state.get("original_target_column") or st.session_state.get("target_column"),
                         final_feature_columns=sanitize_feature_columns(st.session_state.get("final_feature_columns") or report_features, st.session_state.get("target_column")),
                         final_model_name=st.session_state.get("final_model_name") or st.session_state.get("selected_best_model_name") or st.session_state.get("best_model_name"),
                         final_topk=st.session_state.get("final_topk"),
+                        report_title=REPORT_TITLE,
+                        logo_path=str(MASCOT_PATH) if MASCOT_PATH.exists() else None,
                     )
                     st.session_state["word_report_path"] = doc_path
                     st.session_state["word_report_meta"] = report_meta(doc_path, figure_paths)
+                    task_stage("报告生成完成", "Word 医学分析报告生成完成。", 97, report_path=doc_path, exported_report=1)
                 elif label == "生成 Excel 结果":
-                    excel_name = f"{EXPORT_PREFIX}_medical_analysis_results.xlsx"
+                    excel_name = f"{EXPORT_PREFIX}_Results_{time.strftime('%Y%m%d_%H%M')}.xlsx"
                     excel_path = os.path.join(output_dir, excel_name)
                     topk_result = st.session_state.get("topk_retrain_result") or {}
                     report_fi = normalize_feature_importance_df(
@@ -6565,8 +8471,11 @@ def render_export_page():
                     )
                     st.session_state["excel_report_path"] = excel_path
                     st.session_state["excel_report_meta"] = report_meta(excel_path)
+            task_stage("报告生成完成", "Word 与 Excel 结果文件生成完成。", 100, status="succeeded",
+                       report_path=st.session_state.get("word_report_path"), result_dir=output_dir, exported_report=1)
             st.success("报告生成完成。")
         except Exception as exc:
+            task_stage("任务失败", f"报告生成失败：{exc}"[:300], 100, status="failed", error_message=str(exc)[:500])
             st.error(f"报告生成失败: {exc}")
             st.exception(exc)
 
@@ -6574,10 +8483,18 @@ def render_export_page():
     excel_path = st.session_state.get("excel_report_path")
     if word_path or excel_path:
         meta = st.session_state.get("word_report_meta") or st.session_state.get("excel_report_meta") or {}
-        st.markdown("### 生成结果")
-        st.write(f"文件名：{meta.get('filename', '')}")
-        st.write(f"生成时间：{meta.get('generated_at', '')}")
-        st.write(f"章节数：{meta.get('chapter_count', 14)} | 图表数：{meta.get('figure_count', 0)} | 包含 TopK：{'是' if meta.get('has_topk_search') else '否'} | 包含外部验证：{'是' if meta.get('has_external_validation') else '否'}")
+        st.markdown(
+            f"""
+<div class="dashboard-card">
+  <div>
+    <div class="module-title">报告生成完成</div>
+    <div class="module-copy">文件名：{meta.get('filename', '')}</div>
+    <div class="module-copy">生成时间：{meta.get('generated_at', '')} · 章节数：{meta.get('chapter_count', 14)} · 图表数：{meta.get('figure_count', 0)} · 包含 TopK：{'是' if meta.get('has_topk_search') else '否'} · 包含外部验证：{'是' if meta.get('has_external_validation') else '否'}</div>
+  </div>
+</div>
+            """,
+            unsafe_allow_html=True,
+        )
         d1, d2 = st.columns(2)
         if word_path and os.path.exists(word_path):
             with open(word_path, "rb") as file:
@@ -6665,23 +8582,27 @@ def render_current_step_page(step_id):
 
 
 def main():
+    platform.initialize_database()
+    job_service.init_jobs_db()
     inject_css()
     require_app_password()
     init_session_state()
+    if "chinese_font_checked" not in st.session_state:
+        st.session_state["chinese_font_name"] = configure_matplotlib_chinese_font()
+        st.session_state["chinese_font_checked"] = True
+    require_user_login()
+    if render_platform_navigation():
+        return
     init_wizard_state()
-    handle_step_query_param()
+    handle_page_query_param()
+    if st.session_state.get("page_mode") == "workflow":
+        handle_step_query_param()
     st.markdown('<div id="app-top-anchor"></div>', unsafe_allow_html=True)
     scroll_to_top_if_needed()
-    render_sidebar_progress()
-    render_header()
-    render_stepper()
-    render_main_progress_bar()
-    if st.session_state.get("raw_df") is not None:
-        render_summary_cards(st.session_state.get("clean_df") if st.session_state.get("clean_df") is not None else st.session_state["raw_df"])
-
-    step_id = current_step()["id"]
-    render_current_step_safely(lambda: render_current_step_page(step_id))
-    render_bottom_navigation()
+    if st.session_state.get("page_mode") == "home":
+        render_home_page()
+        return
+    render_workflow_page()
 
 
 if __name__ == "__main__":
