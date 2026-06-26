@@ -32,6 +32,17 @@ def normalize_mode(mode: str | None) -> str:
     return (mode or "quick_modeling").strip()
 
 
+def resolve_cv_folds(config: dict[str, Any], default: int = 5) -> int:
+    raw = config.get("cv_folds") or config.get("cv") or config.get("n_splits") or default
+    try:
+        value = int(raw)
+    except (TypeError, ValueError):
+        value = default
+    if value < 2:
+        value = default
+    return value
+
+
 def _ranked_features(feature_importance: pd.DataFrame | list[dict[str, Any]] | None, fallback: list[str]) -> list[str]:
     if isinstance(feature_importance, list):
         feature_importance = pd.DataFrame(feature_importance)
@@ -59,6 +70,7 @@ def run_base_training(df: pd.DataFrame, config: dict[str, Any], progress_callbac
     feature_cols = list(config.get("feature_columns") or [])
     target_col = config.get("target_column")
     model_names = list(config.get("model_names") or [])
+    cv_folds = resolve_cv_folds(config)
     if not model_names:
         model_names = ["Random Forest"] if mode in STANDARD_MODES else ["Random Forest Classifier"]
     if mode in STANDARD_MODES:
@@ -71,7 +83,7 @@ def run_base_training(df: pd.DataFrame, config: dict[str, Any], progress_callbac
             random_state=int(config.get("random_state", 42)),
             stratify=bool(config.get("stratify", True)),
             validation_strategy=config.get("validation_strategy", "stratified_kfold"),
-            cv_folds=int(config.get("cv_folds", 5)),
+            cv_folds=cv_folds,
         )
     return train_multiple_models(
         df,
@@ -94,6 +106,7 @@ def run_topk_retrain(df: pd.DataFrame, config: dict[str, Any], progress_callback
     payload = dict(config)
     payload["feature_columns"] = selected
     payload["mode"] = "quick_modeling"
+    payload["cv_folds"] = resolve_cv_folds(config)
     result = run_base_training(df, payload, progress_callback=progress_callback)
     result["topk_selection"] = {"top_k": top_k, "features": selected}
     result["selected_features"] = selected
@@ -102,6 +115,7 @@ def run_topk_retrain(df: pd.DataFrame, config: dict[str, Any], progress_callback
 
 def run_advanced_feature_search(df: pd.DataFrame, config: dict[str, Any], progress_callback=None) -> dict[str, Any]:
     ranked = _ranked_features(config.get("feature_importance_records"), list(config.get("feature_columns") or []))
+    cv_folds = resolve_cv_folds(config)
     candidates = sorted({int(x) for x in (config.get("topk_candidates") or []) if int(x) > 0})
     if not candidates:
         candidates = [min(k, len(ranked)) for k in [3, 5, 10, 20, len(ranked)] if k <= len(ranked)]
@@ -120,6 +134,7 @@ def run_advanced_feature_search(df: pd.DataFrame, config: dict[str, Any], progre
         payload = dict(config)
         payload["feature_columns"] = features
         payload["mode"] = "quick_modeling"
+        payload["cv_folds"] = cv_folds
         result = run_base_training(df, payload)
         metrics_df = result.get("model_metrics")
         if metrics_df is None or metrics_df.empty:
@@ -159,7 +174,7 @@ def run_rfe_forward_selection(df: pd.DataFrame, config: dict[str, Any], progress
     max_features = int(config.get("max_features") or len(feature_cols))
     target_metric = config.get("target_metric", "AUC")
     prefer_fewer = bool(config.get("prefer_fewer", True))
-    cv_folds = int(config.get("cv_folds", 0)) or None
+    cv_folds = resolve_cv_folds(config)
     data = df[feature_cols + [target_col]].dropna(subset=[target_col]).copy()
     y = pd.Series(data[target_col]).astype(int)
     X = data[feature_cols]
@@ -202,6 +217,7 @@ def run_rfe_forward_selection(df: pd.DataFrame, config: dict[str, Any], progress
     final_payload["feature_columns"] = final_features
     final_payload["mode"] = "standard_modeling"
     final_payload["model_names"] = [model_name]
+    final_payload["cv_folds"] = cv_folds
     result = run_base_training(df, final_payload, progress_callback=progress_callback)
     result["feature_selection_result"] = {"rfe": rfe_df, "forward": forward_df, "rfe_best": rfe_best, "forward_best": forward_best}
     result["final_feature_selection"] = chosen
@@ -210,14 +226,14 @@ def run_rfe_forward_selection(df: pd.DataFrame, config: dict[str, Any], progress
     return result
 
 
-def _sparse_logistic_selection(df: pd.DataFrame, feature_cols: list[str], target_col: str, penalty: str, l1_ratio: float | None) -> pd.DataFrame:
+def _sparse_logistic_selection(df: pd.DataFrame, feature_cols: list[str], target_col: str, penalty: str, l1_ratio: float | None, cv_folds: int = 5) -> pd.DataFrame:
     X = df[feature_cols].apply(pd.to_numeric, errors="coerce").fillna(df[feature_cols].median(numeric_only=True))
     X = X.fillna(0)
     y = pd.Series(df[target_col]).astype(int)
     solver = "saga"
     model = LogisticRegressionCV(
         Cs=10,
-        cv=min(5, max(2, int(y.value_counts().min()))),
+        cv=min(cv_folds, max(2, int(y.value_counts().min()))),
         penalty=penalty,
         solver=solver,
         l1_ratios=[l1_ratio] if penalty == "elasticnet" else None,
@@ -240,10 +256,11 @@ def run_sparse_selection(df: pd.DataFrame, config: dict[str, Any], progress_call
     target_col = config.get("target_column")
     tables = []
     mode = normalize_mode(config.get("mode"))
+    cv_folds = resolve_cv_folds(config)
     if mode in {"lasso_selection", "advanced_feature_search"} or config.get("use_lasso", True):
-        tables.append(_sparse_logistic_selection(df, feature_cols, target_col, "l1", None))
+        tables.append(_sparse_logistic_selection(df, feature_cols, target_col, "l1", None, cv_folds=cv_folds))
     if mode == "elasticnet_selection" or config.get("use_elasticnet", True):
-        tables.append(_sparse_logistic_selection(df, feature_cols, target_col, "elasticnet", float(config.get("l1_ratio", 0.5))))
+        tables.append(_sparse_logistic_selection(df, feature_cols, target_col, "elasticnet", float(config.get("l1_ratio", 0.5)), cv_folds=cv_folds))
     selected_df = pd.concat([x for x in tables if x is not None and not x.empty], ignore_index=True) if tables else pd.DataFrame()
     if selected_df.empty:
         raise ValueError("LASSO / ElasticNet did not select any non-zero feature.")
@@ -253,6 +270,7 @@ def run_sparse_selection(df: pd.DataFrame, config: dict[str, Any], progress_call
     payload = dict(config)
     payload["feature_columns"] = selected_features
     payload["mode"] = "quick_modeling"
+    payload["cv_folds"] = cv_folds
     result = run_base_training(df, payload, progress_callback=progress_callback)
     result["sparse_selection_df"] = selected_df
     result["selected_features"] = selected_features

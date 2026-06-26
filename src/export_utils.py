@@ -396,6 +396,7 @@ def generate_word_report(
     final_feature_columns=None,
     final_model_name=None,
     final_topk=None,
+    external_predictions_df=None,
 ):
     if not HAS_DOCX:
         raise ImportError("需要安装 python-docx 库才能导出 Word 报告。请运行: pip install python-docx")

@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import inspect
 import json
 from pathlib import Path
 from typing import Any
@@ -106,41 +107,45 @@ def generate_full_report_for_job(report_job: dict[str, Any]) -> dict[str, Any]:
     feature_columns = train_config.get("feature_columns") or training_summary.get("feature_columns") or []
     metrics = best_artifact.get("metrics") or training_summary.get("metrics") or {}
 
-    generate_word_report(
-        str(word_path),
-        dataset_info=dataset_info,
-        task_info=task_info,
-        metrics=metrics,
-        cv_summary_df=result.get("cv_summary_df"),
-        compare_result_df=result.get("compare_result_df"),
-        best_model_info={"model_name": best_model_name, **(training_summary.get("metrics") or {})},
-        feature_importance_df=feature_importance_df,
-        initial_model_metrics_df=metrics_df,
-        external_metrics=external_metrics,
-        external_predictions_df=external_predictions_df,
-        preprocessing_used_for_training=bool(train_config.get("preprocessing_summary")),
-        model_config=train_config,
-        training_log=bundle.get("training_log"),
-        selected_models=selected_models,
-        feature_columns=feature_columns,
-        target_column=train_config.get("target_column") or training_summary.get("target_column"),
-        final_feature_columns=feature_columns,
-        final_model_name=best_model_name,
-        report_title=REPORT_TITLE,
-        logo_path=str(LOGO_PATH) if LOGO_PATH.exists() else None,
-    )
+    word_kwargs = {
+        "dataset_info": dataset_info,
+        "task_info": task_info,
+        "metrics": metrics,
+        "cv_summary_df": result.get("cv_summary_df"),
+        "compare_result_df": result.get("compare_result_df"),
+        "best_model_info": {"model_name": best_model_name, **(training_summary.get("metrics") or {})},
+        "feature_importance_df": feature_importance_df,
+        "initial_model_metrics_df": metrics_df,
+        "external_metrics": external_metrics,
+        "external_predictions_df": external_predictions_df,
+        "preprocessing_used_for_training": bool(train_config.get("preprocessing_summary")),
+        "model_config": train_config,
+        "training_log": bundle.get("training_log"),
+        "selected_models": selected_models,
+        "feature_columns": feature_columns,
+        "target_column": train_config.get("target_column") or training_summary.get("target_column"),
+        "final_feature_columns": feature_columns,
+        "final_model_name": best_model_name,
+        "report_title": REPORT_TITLE,
+        "logo_path": str(LOGO_PATH) if LOGO_PATH.exists() else None,
+    }
+    word_sig = inspect.signature(generate_word_report)
+    safe_word_kwargs = {k: v for k, v in word_kwargs.items() if k in word_sig.parameters}
+    generate_word_report(str(word_path), **safe_word_kwargs)
 
-    export_results_to_excel(
-        str(excel_path),
-        metrics=metrics,
-        result_df=best_artifact.get("result_df"),
-        confusion_matrix_df=best_artifact.get("confusion_matrix_df"),
-        feature_importance_df=feature_importance_df,
-        cv_summary_df=result.get("cv_summary_df"),
-        cv_result_df=result.get("cv_result_df"),
-        initial_model_metrics_df=metrics_df,
-        external_predictions_df=external_predictions_df,
-    )
+    excel_kwargs = {
+        "metrics": metrics,
+        "result_df": best_artifact.get("result_df"),
+        "confusion_matrix_df": best_artifact.get("confusion_matrix_df"),
+        "feature_importance_df": feature_importance_df,
+        "cv_summary_df": result.get("cv_summary_df"),
+        "cv_result_df": result.get("cv_result_df"),
+        "initial_model_metrics_df": metrics_df,
+        "external_predictions_df": external_predictions_df,
+    }
+    excel_sig = inspect.signature(export_results_to_excel)
+    safe_excel_kwargs = {k: v for k, v in excel_kwargs.items() if k in excel_sig.parameters}
+    export_results_to_excel(str(excel_path), **safe_excel_kwargs)
 
     word_stored = storage_service.upload_result_file(word_path, user_id=int(report_job["user_id"]), job_id=report_job["job_id"])
     excel_stored = storage_service.upload_result_file(excel_path, user_id=int(report_job["user_id"]), job_id=report_job["job_id"])
