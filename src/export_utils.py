@@ -1,5 +1,6 @@
 import os
 import pandas as pd
+from pathlib import Path
 
 # 尝试导入可选依赖
 try:
@@ -7,6 +8,7 @@ try:
     from docx.enum.section import WD_ORIENT
     from docx.enum.text import WD_ALIGN_PARAGRAPH
     from docx.enum.table import WD_TABLE_ALIGNMENT
+    from docx.oxml.ns import qn
     from docx.shared import Inches, Pt
     HAS_DOCX = True
 except ImportError:
@@ -17,6 +19,16 @@ try:
     HAS_XLSXWRITER = True
 except ImportError:
     HAS_XLSXWRITER = False
+
+CHINESE_FONT = "Microsoft YaHei"
+PLOTLY_FONT_FALLBACK = "Microsoft YaHei, SimHei, Noto Sans CJK SC, Source Han Sans SC, Arial Unicode MS, Arial"
+
+
+def configure_doc_chinese_fonts(doc):
+    for style_name in ["Normal", "Title", "Heading 1", "Heading 2", "Heading 3"]:
+        style = doc.styles[style_name]
+        style.font.name = CHINESE_FONT
+        style._element.rPr.rFonts.set(qn("w:eastAsia"), CHINESE_FONT)
 
 
 def ensure_output_dir(output_path):
@@ -32,52 +44,13 @@ def prepare_figure_for_export(fig):
     if fig is None:
         return None
 
-    title_map = {
-        "混淆矩阵": "Confusion Matrix",
-        "ROC 曲线": "ROC Curve",
-        "Precision-Recall 曲线": "Precision-Recall Curve",
-        "阈值-Sensitivity/Specificity 曲线": "Threshold vs Sensitivity/Specificity",
-        "阈值-PPV/NPV 曲线": "Threshold vs PPV/NPV",
-        "预测概率分布": "Predicted Probability Distribution",
-        "多模型交叉验证对比": "Model Performance Comparison",
-        "TopK 特征数对模型性能的影响": "TopK Feature Count vs Performance",
-        "真实值 vs 预测值": "True vs Predicted",
-        "残差图": "Residual Plot",
-    }
-    axis_map = {
-        "预测类别": "Predicted Class",
-        "真实类别": "True Class",
-        "真实值": "True Value",
-        "预测值": "Predicted Value",
-        "残差": "Residual",
-        "模型与参数": "Model and Parameters",
-        "Threshold probability": "Threshold Probability",
-        "Net benefit": "Net Benefit",
-    }
-    current_title = getattr(fig.layout.title, "text", None)
-    if current_title in title_map:
-        fig.update_layout(title=title_map[current_title])
-    if getattr(fig.layout.xaxis.title, "text", None) in axis_map:
-        fig.update_xaxes(title=axis_map[fig.layout.xaxis.title.text])
-    if getattr(fig.layout.yaxis.title, "text", None) in axis_map:
-        fig.update_yaxes(title=axis_map[fig.layout.yaxis.title.text])
-    for trace in fig.data:
-        if getattr(trace, "name", None) == "随机":
-            trace.name = "Random"
-        elif getattr(trace, "name", None) == "当前模型":
-            trace.name = "Model"
-        elif getattr(trace, "name", None) == "模型校准":
-            trace.name = "Model Calibration"
-        elif getattr(trace, "name", None) == "理想校准":
-            trace.name = "Ideal Calibration"
-
     fig.update_layout(
         template="plotly_white",
         paper_bgcolor="white",
         plot_bgcolor="white",
-        font=dict(color="black", size=14),
-        title=dict(font=dict(color="black", size=18)),
-        legend=dict(font=dict(color="black")),
+        font=dict(color="black", size=14, family=PLOTLY_FONT_FALLBACK),
+        title=dict(font=dict(color="black", size=18, family=PLOTLY_FONT_FALLBACK)),
+        legend=dict(font=dict(color="black", family=PLOTLY_FONT_FALLBACK)),
         margin=dict(l=80, r=60, t=80, b=80)
     )
 
@@ -238,10 +211,10 @@ def simplify_columns_for_word(df):
         "train_samples": "训练样本",
         "test_samples": "测试样本",
         "selected_feature_count": "特征数",
-        "feature": "Feature",
-        "importance": "Importance",
-        "source_model": "Source Model",
-        "rank": "Rank",
+        "feature": "特征",
+        "importance": "重要性",
+        "source_model": "来源模型",
+        "rank": "排序",
     }
     if df is None:
         return df
@@ -385,6 +358,7 @@ def generate_word_report(
     threshold_metrics=None,
     threshold_comparison_df=None,
     external_metrics=None,
+    external_predictions_df=None,
     sample_risk=None,
     data_source_status=None,
     preprocessing_used_for_training=False,
@@ -396,21 +370,35 @@ def generate_word_report(
     final_feature_columns=None,
     final_model_name=None,
     final_topk=None,
+    report_title="启研智模｜QiYan MedModel 医学数据智能建模分析报告",
+    logo_path=None,
 ):
     if not HAS_DOCX:
         raise ImportError("需要安装 python-docx 库才能导出 Word 报告。请运行: pip install python-docx")
     
     ensure_output_dir(output_path)
     doc = Document()
+    configure_doc_chinese_fonts(doc)
     section = doc.sections[0]
     section.left_margin = Inches(0.65)
     section.right_margin = Inches(0.65)
     section.top_margin = Inches(0.65)
     section.bottom_margin = Inches(0.65)
     
-    title = doc.add_heading('启研智模｜QiYan MedModel', 0)
+    if logo_path:
+        try:
+            logo = Path(logo_path)
+            if logo.exists() and logo.is_file():
+                logo_para = doc.add_paragraph()
+                logo_para.alignment = WD_ALIGN_PARAGRAPH.CENTER
+                logo_run = logo_para.add_run()
+                logo_run.add_picture(str(logo), width=Inches(1.05))
+        except Exception:
+            pass
+
+    title = doc.add_heading(report_title, 0)
     title.alignment = WD_ALIGN_PARAGRAPH.CENTER
-    subtitle = doc.add_paragraph('启研 AI Lab 医学科研数据建模平台')
+    subtitle = doc.add_paragraph('医学数据智能建模与验证平台')
     subtitle.alignment = WD_ALIGN_PARAGRAPH.CENTER
     
     doc.add_heading('1. 数据来源与研究设计', level=1)
@@ -418,6 +406,8 @@ def generate_word_report(
     
     if dataset_info:
         info_para.add_run(f"文件名: {dataset_info.get('filename', 'N/A')}\n")
+        if dataset_info.get("sheet_name"):
+            info_para.add_run(f"工作表: {dataset_info.get('sheet_name')}\n")
         info_para.add_run(f"样本数: {dataset_info.get('sample_count', 0)}\n")
         info_para.add_run(f"特征数: {dataset_info.get('feature_count', 0)}\n")
         info_para.add_run(f"目标变量: {dataset_info.get('target', 'N/A')}\n")
@@ -483,7 +473,16 @@ def generate_word_report(
     method_para.add_run(f"纳入特征数: {len(feature_columns or [])}\n")
     method_para.add_run(f"数据划分方式: train_test_split，固定 random_state=42\n")
     method_para.add_run(f"测试集比例: {cfg.get('test_size', 'N/A')}\n")
-    method_para.add_run(f"交叉验证折数: {cfg.get('cv_folds', '未启用')}\n")
+    cv_folds = cfg.get('cv_folds')
+    if cv_folds:
+        method_para.add_run(f"训练集内部交叉验证折数: {cv_folds}\n")
+    else:
+        method_para.add_run("本次分析未启用训练集内部交叉验证。\n")
+    fs_cv_folds = cfg.get('feature_selection_cv_folds')
+    if fs_cv_folds:
+        method_para.add_run(f"特征筛选阶段内部 CV 折数: {fs_cv_folds}\n")
+    elif 'feature_selection_cv_folds' in cfg:
+        method_para.add_run("特征筛选阶段未启用训练集内部交叉验证。\n")
     method_para.add_run(f"训练模型列表: {selected_models or cfg.get('model_names', [])}\n")
     method_para.add_run("是否标准化: 对 Logistic Regression、SVM、KNN 等需要标准化的模型在 Pipeline 中自动标准化。\n")
     method_para.add_run("是否独热编码: 当前版本主要使用数值型建模变量，未执行自动独热编码。\n")
@@ -521,6 +520,11 @@ def generate_word_report(
     else:
         doc.add_paragraph("本次报告未包含测试集指标；请先完成模型训练。")
 
+    if external_metrics:
+        doc.add_heading('7.1 外部验证集结果', level=2)
+        external_df = pd.DataFrame(list(external_metrics.items()), columns=["metric", "value"])
+        add_table_to_doc(doc, external_df, "外部验证集指标")
+
     doc.add_heading('8. 阈值选择与临床解释', level=1)
     if threshold_selection:
         threshold_para = doc.add_paragraph()
@@ -542,18 +546,18 @@ def generate_word_report(
     doc.add_heading('9. ROC / PR / 校准 / DCA', level=1)
     if figure_paths:
         ordered_figures = [
-            ("confusion_matrix", "Figure 1 Confusion Matrix", "展示真实类别与预测类别对应关系。"),
-            ("roc_curve_medical", "Figure 2 ROC Curve", "评价二分类医学预测模型区分能力。"),
-            ("roc_curve", "Figure 2 ROC Curve", "评价二分类模型区分能力。"),
-            ("pr_curve", "Figure 3 PR Curve", "类别不平衡场景下建议关注 AUPRC。"),
-            ("calibration_curve", "Figure 4 Calibration Curve", "观察预测概率与实际发生率的一致性。"),
-            ("dca_curve", "Figure 5 Decision Curve Analysis", "展示不同阈值概率下的临床净获益。"),
-            ("feature_importance", "Figure 6 Feature Importance", "展示贡献较高的输入特征。"),
-            ("topk_search_trend", "Figure 7 TopK Performance Trend", "展示不同 TopK 下的性能变化。"),
-            ("external_confusion_matrix", "Figure 8 External Confusion Matrix", "展示外部验证集真实类别与预测类别对应关系。"),
-            ("external_roc_curve", "Figure 9 External ROC Curve", "独立外部数据集上的 ROC 曲线。"),
-            ("external_pr_curve", "Figure 10 External PR Curve", "独立外部数据集上的 Precision-Recall 曲线。"),
-            ("external_calibration_curve", "Figure 11 External Calibration Curve", "外部验证集预测概率与实际发生率的一致性。"),
+            ("confusion_matrix", "图 1 混淆矩阵", "展示真实类别与预测类别对应关系。"),
+            ("roc_curve_medical", "图 2 ROC 曲线", "评价二分类医学预测模型区分能力。"),
+            ("roc_curve", "图 2 ROC 曲线", "评价二分类模型区分能力。"),
+            ("pr_curve", "图 3 Precision-Recall 曲线", "类别不平衡场景下建议关注 AUPRC。"),
+            ("calibration_curve", "图 4 校准曲线", "观察预测概率与实际发生率的一致性。"),
+            ("dca_curve", "图 5 决策曲线分析", "展示不同阈值概率下的临床净获益。"),
+            ("feature_importance", "图 6 特征重要性", "展示贡献较高的输入特征。"),
+            ("topk_search_trend", "图 7 TopK 性能变化", "展示不同 TopK 下的性能变化。"),
+            ("external_confusion_matrix", "图 8 外部验证集混淆矩阵", "展示外部验证集真实类别与预测类别对应关系。"),
+            ("external_roc_curve", "图 9 外部验证集 ROC 曲线", "独立外部数据集上的 ROC 曲线。"),
+            ("external_pr_curve", "图 10 外部验证集 Precision-Recall 曲线", "独立外部数据集上的 Precision-Recall 曲线。"),
+            ("external_calibration_curve", "图 11 外部验证集校准曲线", "外部验证集预测概率与实际发生率的一致性。"),
         ]
         used_titles = set()
         for key, title, desc in ordered_figures:
@@ -658,6 +662,7 @@ def generate_word_report(
     doc.add_paragraph(
         "本报告由自动化流程生成，结果应结合研究设计、纳排标准、变量采集时间点和临床专业知识解释。"
         "若存在小样本、高维变量、类别不平衡或训练集与外部验证集分布差异，模型泛化性能需要谨慎评估。"
+        "本报告结果用于科研分析参考，仍需结合临床背景与独立数据验证进行解释。"
     )
     
     doc.save(output_path)

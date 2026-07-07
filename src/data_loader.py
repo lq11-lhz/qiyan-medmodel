@@ -1,4 +1,26 @@
+from io import BytesIO
+
 import pandas as pd
+
+
+CSV_ENCODINGS = ("utf-8-sig", "utf-8", "gbk", "gb18030")
+
+
+def _uploaded_bytes(uploaded_file):
+    if hasattr(uploaded_file, "getvalue"):
+        return uploaded_file.getvalue()
+    if hasattr(uploaded_file, "seek"):
+        uploaded_file.seek(0)
+    payload = uploaded_file.read()
+    if hasattr(uploaded_file, "seek"):
+        uploaded_file.seek(0)
+    return payload
+
+
+def get_excel_sheet_names(uploaded_file):
+    """Return workbook sheet names verbatim, including Chinese names."""
+    payload = _uploaded_bytes(uploaded_file)
+    return pd.ExcelFile(BytesIO(payload)).sheet_names
 
 
 def build_column_cleaning_report(original_columns, final_columns):
@@ -50,17 +72,33 @@ def normalize_column_names(df):
     return df
 
 
-def load_uploaded_file(uploaded_file):
+def load_uploaded_file(uploaded_file, sheet_name=None):
     file_extension = uploaded_file.name.split(".")[-1].lower()
+    payload = _uploaded_bytes(uploaded_file)
 
     if file_extension == "csv":
-        df = pd.read_csv(uploaded_file)
+        last_error = None
+        for encoding in CSV_ENCODINGS:
+            try:
+                df = pd.read_csv(BytesIO(payload), encoding=encoding)
+                df.attrs["source_encoding"] = encoding
+                break
+            except UnicodeDecodeError as exc:
+                last_error = exc
+        else:
+            raise ValueError(
+                "CSV 文件编码无法识别，请另存为 UTF-8-SIG、UTF-8、GBK 或 GB18030 后重试。"
+            ) from last_error
     elif file_extension in ["xlsx", "xls"]:
-        df = pd.read_excel(uploaded_file)
+        df = pd.read_excel(BytesIO(payload), sheet_name=sheet_name or 0)
+        df.attrs["selected_sheet_name"] = sheet_name or get_excel_sheet_names(uploaded_file)[0]
     else:
         raise ValueError(f"不支持的文件格式: {file_extension}。请上传 CSV、XLS 或 XLSX 文件。")
 
-    return normalize_column_names(df)
+    source_attrs = dict(df.attrs)
+    normalized = normalize_column_names(df)
+    normalized.attrs.update(source_attrs)
+    return normalized
 
 
 def load_data(uploaded_file):

@@ -3,7 +3,7 @@ import pandas as pd
 from scipy import stats
 from sklearn.base import clone
 from sklearn.inspection import permutation_importance
-from sklearn.metrics import accuracy_score, f1_score, roc_auc_score
+from sklearn.metrics import accuracy_score, average_precision_score, f1_score, roc_auc_score
 from sklearn.model_selection import StratifiedKFold
 
 from src.metrics import evaluate_binary_classifier
@@ -125,13 +125,20 @@ def cv_subset_score(
 ):
     if not features:
         return None
-    n_minority = int(pd.Series(y).value_counts().min())
-    n_splits = min(cv_folds, n_minority)
-    if n_splits < 2:
-        return None
-    cv = StratifiedKFold(n_splits=n_splits, shuffle=True, random_state=random_state)
     X_subset = X[features].reset_index(drop=True)
     y_subset = pd.Series(y).astype(int).reset_index(drop=True)
+    try:
+        cv_folds = int(cv_folds)
+    except (TypeError, ValueError):
+        cv_folds = 5
+    if cv_folds < 2:
+        cv_folds = 5
+    class_counts = y_subset.value_counts()
+    n_minority = int(class_counts.min()) if not class_counts.empty else 0
+    n_splits = min(cv_folds, n_minority)
+    if n_splits < 2:
+        raise ValueError(f"少数类样本数不足，无法进行交叉验证：n_minority={n_minority}")
+    cv = StratifiedKFold(n_splits=n_splits, shuffle=True, random_state=random_state)
     result_parts = []
     try:
         for fold_idx, (train_idx, valid_idx) in enumerate(cv.split(X_subset, y_subset), start=1):
@@ -216,16 +223,22 @@ def evaluate_arrays(y_true, y_pred, y_score=None):
     sen = tp / (tp + fn) if tp + fn else np.nan
     spe = tn / (tn + fp) if tn + fp else np.nan
     auc = np.nan
+    auprc = np.nan
     if y_score is not None and y_true.nunique() == 2:
         try:
             auc = roc_auc_score(y_true, y_score)
         except Exception:
             auc = np.nan
+        try:
+            auprc = average_precision_score(y_true, y_score)
+        except Exception:
+            auprc = np.nan
     return {
         "ACC": accuracy_score(y_true, y_pred),
         "Sen": sen,
         "Spe": spe,
         "AUC": auc,
+        "AUPRC": auprc,
         "F1": f1_score(y_true, y_pred, zero_division=0),
         "Balanced Accuracy": (sen + spe) / 2 if pd.notna(sen) and pd.notna(spe) else np.nan,
     }

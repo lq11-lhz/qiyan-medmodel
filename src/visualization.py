@@ -3,6 +3,7 @@ import plotly.express as px
 import plotly.graph_objects as go
 from sklearn.metrics import roc_curve, auc
 import numpy as np
+from src.chart_style import BASELINE_COLOR, CHINESE_FONT_FALLBACK, color_for_metric, color_for_model
 
 
 def plot_confusion_matrix(confusion_matrix_df):
@@ -17,14 +18,14 @@ def plot_confusion_matrix(confusion_matrix_df):
         hoverongaps=False
     ))
     fig.update_layout(
-        title="Confusion Matrix",
-        xaxis_title="Predicted Class",
-        yaxis_title="True Class",
+        title="混淆矩阵",
+        xaxis_title="预测类别",
+        yaxis_title="真实类别",
         yaxis_autorange="reversed",
         template="plotly_white",
         paper_bgcolor="white",
         plot_bgcolor="white",
-        font=dict(color="black")
+        font=dict(color="black", family=CHINESE_FONT_FALLBACK)
     )
     return fig
 
@@ -38,26 +39,26 @@ def plot_roc_curve(y_true, y_proba):
         y=tpr,
         mode="lines",
         name=f"ROC (AUC = {roc_auc:.4f})",
-        line=dict(color="blue", width=2)
+        line=dict(color=color_for_metric("AUC"), width=2.4)
     ))
     fig.add_trace(go.Scatter(
         x=[0, 1],
         y=[0, 1],
         mode="lines",
         name="Random Classifier",
-        line=dict(color="red", width=2, dash="dash")
+        line=dict(color=BASELINE_COLOR, width=1.8, dash="dash")
     ))
     fig.update_layout(
-        title="ROC Curve",
-        xaxis_title="False Positive Rate",
-        yaxis_title="True Positive Rate",
+        title="ROC 曲线",
+        xaxis_title="假阳性率",
+        yaxis_title="真阳性率",
         xaxis_range=[0, 1],
         yaxis_range=[0, 1],
         showlegend=True,
         template="plotly_white",
         paper_bgcolor="white",
         plot_bgcolor="white",
-        font=dict(color="black")
+        font=dict(color="black", family=CHINESE_FONT_FALLBACK)
     )
     return fig
 
@@ -70,7 +71,7 @@ def plot_probability_distribution(result_df):
         x="y_proba",
         color="y_true",
         barmode="overlay",
-        title="Predicted Probability Distribution",
+        title="预测概率分布",
         labels={"y_true": "True Class", "y_proba": "Predicted Probability"}
     )
     fig.update_layout(
@@ -78,7 +79,7 @@ def plot_probability_distribution(result_df):
         template="plotly_white",
         paper_bgcolor="white",
         plot_bgcolor="white",
-        font=dict(color="black")
+        font=dict(color="black", family=CHINESE_FONT_FALLBACK)
     )
     return fig
 
@@ -90,14 +91,14 @@ def plot_feature_importance(feature_importance_df, top_n=20):
         x="importance",
         y="feature",
         orientation="h",
-        title=f"Top {min(top_n, len(df_sorted))} Feature Importance",
+        title=f"Top {min(top_n, len(df_sorted))} 特征重要性",
         labels={"importance": "importance", "feature": "feature"}
     )
     fig.update_layout(
         template="plotly_white",
         paper_bgcolor="white",
         plot_bgcolor="white",
-        font=dict(color="black")
+        font=dict(color="black", family=CHINESE_FONT_FALLBACK)
     )
     return fig
 
@@ -118,17 +119,17 @@ def plot_regression_true_vs_pred(result_df):
         y=[min_val, max_val],
         mode="lines",
         name="y=x",
-        line=dict(color="red", width=2, dash="dash")
+        line=dict(color=BASELINE_COLOR, width=1.8, dash="dash")
     ))
     fig.update_layout(
-        title="True vs Predicted",
-        xaxis_title="True Value",
-        yaxis_title="Predicted Value",
+        title="真实值与预测值",
+        xaxis_title="真实值",
+        yaxis_title="预测值",
         showlegend=True,
         template="plotly_white",
         paper_bgcolor="white",
         plot_bgcolor="white",
-        font=dict(color="black")
+        font=dict(color="black", family=CHINESE_FONT_FALLBACK)
     )
     return fig
 
@@ -147,17 +148,17 @@ def plot_regression_residual(result_df):
         y=[0, 0],
         mode="lines",
         name="y=0",
-        line=dict(color="red", width=2, dash="dash")
+        line=dict(color=BASELINE_COLOR, width=1.8, dash="dash")
     ))
     fig.update_layout(
-        title="Residual Plot",
-        xaxis_title="Predicted Value",
-        yaxis_title="Residual",
+        title="残差图",
+        xaxis_title="预测值",
+        yaxis_title="残差",
         showlegend=True,
         template="plotly_white",
         paper_bgcolor="white",
         plot_bgcolor="white",
-        font=dict(color="black")
+        font=dict(color="black", family=CHINESE_FONT_FALLBACK)
     )
     return fig
 
@@ -199,20 +200,20 @@ def plot_model_comparison(compare_result_df, task_type, metric_name):
         error_x=error_x,
         orientation="h",
         name="Mean ± Std",
-        marker_color="blue"
+        marker_color=[color_for_model(name, idx) for idx, name in enumerate(compare_df["model_name"])]
     ))
     
     num_models = len(compare_df)
     fig.update_layout(
-        title="Model Performance Comparison",
+        title="模型性能比较",
         xaxis_title=metric_name,
-        yaxis_title="Model and Parameters",
+        yaxis_title="模型与参数",
         showlegend=True,
         height=max(850, 400 + num_models * 30),
         template="plotly_white",
         paper_bgcolor="white",
         plot_bgcolor="white",
-        font=dict(color="black"),
+        font=dict(color="black", family=CHINESE_FONT_FALLBACK),
         legend=dict(font=dict(color="black"), orientation="v", x=1.02, y=1)
     )
     
@@ -256,7 +257,7 @@ def plot_topk_trend(compare_result_df, metric_name):
     
     fig = go.Figure()
     
-    for model_name in topk_df["model_name"].unique():
+    for idx, model_name in enumerate(topk_df["model_name"].unique()):
         model_data = topk_df[topk_df["model_name"] == model_name].sort_values("top_k")
         if len(model_data) > 0:
             error_y = None
@@ -270,19 +271,20 @@ def plot_topk_trend(compare_result_df, metric_name):
                 mode="lines+markers",
                 name=model_name,
                 error_y=error_y,
-                marker=dict(size=8)
+                line=dict(color=color_for_model(model_name, idx), width=2.3),
+                marker=dict(size=8, color=color_for_model(model_name, idx))
             ))
     
     fig.update_layout(
-        title="TopK Feature Count vs Performance",
-        xaxis_title="TopK Feature Count",
+        title="TopK 特征数与模型性能",
+        xaxis_title="TopK 特征数",
         yaxis_title=metric_name,
         showlegend=True,
         height=850,
         template="plotly_white",
         paper_bgcolor="white",
         plot_bgcolor="white",
-        font=dict(color="black"),
+        font=dict(color="black", family=CHINESE_FONT_FALLBACK),
         legend=dict(font=dict(color="black"), orientation="v", x=1.02, y=1)
     )
     

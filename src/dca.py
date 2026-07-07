@@ -1,6 +1,8 @@
 import numpy as np
 import pandas as pd
 import plotly.graph_objects as go
+from src.chart_style import CHINESE_FONT_FALLBACK
+from src.chart_style import BASELINE_COLOR, DEFAULT_CHART_PALETTE
 
 
 def calculate_net_benefit(y_true, y_prob, thresholds):
@@ -27,16 +29,16 @@ def calculate_net_benefit(y_true, y_prob, thresholds):
 
 def plot_dca_curve(dca_df):
     fig = go.Figure()
-    fig.add_trace(go.Scatter(x=dca_df["threshold"], y=dca_df["model"], mode="lines", name="Model"))
-    fig.add_trace(go.Scatter(x=dca_df["threshold"], y=dca_df["treat_all"], mode="lines", name="Treat all", line=dict(dash="dash")))
-    fig.add_trace(go.Scatter(x=dca_df["threshold"], y=dca_df["treat_none"], mode="lines", name="Treat none", line=dict(dash="dot")))
+    fig.add_trace(go.Scatter(x=dca_df["threshold"], y=dca_df["model"], mode="lines", name="Model", line=dict(color=DEFAULT_CHART_PALETTE[0], width=2.3)))
+    fig.add_trace(go.Scatter(x=dca_df["threshold"], y=dca_df["treat_all"], mode="lines", name="Treat all", line=dict(color=DEFAULT_CHART_PALETTE[1], width=2.0, dash="dash")))
+    fig.add_trace(go.Scatter(x=dca_df["threshold"], y=dca_df["treat_none"], mode="lines", name="Treat none", line=dict(color=BASELINE_COLOR, width=1.8, dash="dot")))
     fig.update_layout(
-        title="Decision Curve Analysis",
-        xaxis_title="Threshold Probability",
-        yaxis_title="Net Benefit",
+        title="决策曲线分析",
+        xaxis_title="阈值概率",
+        yaxis_title="净获益",
         template="plotly_white",
         paper_bgcolor="white",
         plot_bgcolor="white",
-        font=dict(color="black"),
+        font=dict(color="black", family=CHINESE_FONT_FALLBACK),
     )
     return fig
