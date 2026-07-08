@@ -2,6 +2,7 @@ import os
 import time
 import base64
 import json
+import html
 from io import BytesIO
 from pathlib import Path
 
@@ -361,17 +362,66 @@ def require_app_password():
 
 
 def set_authenticated_session(user):
+    session_user = {
+        "id": user.get("id"),
+        "account_id": user.get("account_id"),
+        "username": user.get("username") or user.get("account_id") or "用户",
+        "role": user.get("role") or "user",
+    }
     st.session_state["authenticated_user"] = user
-    st.session_state["user_id"] = user["id"]
-    st.session_state["account_id"] = user.get("account_id")
-    st.session_state["username"] = user.get("username")
-    st.session_state["role"] = user.get("role")
+    st.session_state["user"] = session_user
+    st.session_state["user_id"] = session_user["id"]
+    st.session_state["account_id"] = session_user["account_id"]
+    st.session_state["username"] = session_user["username"]
+    st.session_state["role"] = session_user["role"]
+    st.session_state["authenticated"] = True
     st.session_state["is_authenticated"] = True
+    st.session_state["current_view"] = "dashboard"
+    st.session_state["page_mode"] = "home"
+
+
+def clear_authenticated_session():
+    for key in [
+        "authenticated_user",
+        "user",
+        "active_platform_task_id",
+        "user_id",
+        "account_id",
+        "username",
+        "role",
+        "is_authenticated",
+    ]:
+        st.session_state.pop(key, None)
+    st.session_state["authenticated"] = False
+    st.session_state["current_view"] = "dashboard"
+    st.session_state["page_mode"] = "home"
+
+
+def navigate_to(view_name):
+    view_aliases = {
+        "workbench": "dashboard",
+        "home": "dashboard",
+        "workflow": "modeling",
+        "tasks": "history",
+        "history": "history",
+        "models": "models",
+        "guide": "guide",
+        "feedback": "feedback",
+        "admin": "admin",
+    }
+    target_view = view_aliases.get(view_name, view_name)
+    st.session_state["current_view"] = target_view
+    st.session_state["page_mode"] = "workflow" if target_view == "modeling" else "home"
+    st.rerun()
 
 
 def require_user_login():
-    user = st.session_state.get("authenticated_user")
+    user = st.session_state.get("authenticated_user") or st.session_state.get("user")
     if user:
+        if "user" not in st.session_state:
+            set_authenticated_session(user)
+        st.session_state["authenticated"] = True
+        st.session_state["is_authenticated"] = True
         return user
     sms_available = platform.sms_enabled()
     with st.container(key="auth_page_root"):
@@ -394,18 +444,20 @@ def require_user_login():
                     if sms_available:
                         login_mode = st.radio("登录方式", login_modes, horizontal=True, key="auth_login_mode")
                     if login_mode == "账号密码登录":
-                        login_name = st.text_input(
-                            "启研账号 / 邮箱",
-                            key="auth_login_name",
-                            placeholder="输入启研账号或邮箱",
-                        )
-                        password = st.text_input(
-                            "密码",
-                            type="password",
-                            key="auth_login_password",
-                            placeholder="输入登录密码",
-                        )
-                        if st.button("登录平台", type="primary", key="auth_login_btn", use_container_width=True):
+                        with st.form("auth_login_form", clear_on_submit=False):
+                            login_name = st.text_input(
+                                "启研账号 / 邮箱",
+                                key="auth_login_name",
+                                placeholder="输入启研账号或邮箱",
+                            )
+                            password = st.text_input(
+                                "密码",
+                                type="password",
+                                key="auth_login_password",
+                                placeholder="输入登录密码",
+                            )
+                            login_submitted = st.form_submit_button("登录平台", type="primary", use_container_width=True)
+                        if login_submitted:
                             try:
                                 logged_in = platform.authenticate(login_name, password)
                                 set_authenticated_session(logged_in)
@@ -515,7 +567,7 @@ def require_user_login():
     st.stop()
 
 def current_user():
-    return st.session_state.get("authenticated_user") or {}
+    return st.session_state.get("user") or st.session_state.get("authenticated_user") or {}
 
 
 def current_task_id():
@@ -807,38 +859,6 @@ def render_model_library_page():
                 st.rerun()
 
 
-def render_platform_navigation():
-    user = current_user()
-    with st.sidebar:
-        st.markdown(f"**{user.get('username')}**  \n角色：{'管理员' if user.get('role') == 'admin' else '普通用户'}")
-        options = ["建模工作台", "我的任务历史", "我的模型库", "新手上手指引", "反馈留言"]
-        if user.get("role") == "admin":
-            options.append("后台管理")
-        view = st.radio("平台导航", options, key="platform_view")
-        if not st.session_state.get("chinese_font_name"):
-            with st.expander("环境提示", expanded=False):
-                st.caption("当前环境未检测到常用中文字体。页面文字可显示，但导出的静态图及报告可能出现中文缺字。")
-        if st.button("退出登录", key="logout_btn", use_container_width=True):
-            for key in ["authenticated_user", "active_platform_task_id", "user_id", "account_id", "username", "role", "is_authenticated"]:
-                st.session_state.pop(key, None)
-            st.rerun()
-    if view == "我的任务历史":
-        render_task_history()
-        return True
-    if view == "我的模型库":
-        render_model_library_page()
-        return True
-    if view == "新手上手指引":
-        render_new_user_guide()
-        return True
-    if view == "反馈留言":
-        render_feedback_page()
-        return True
-    if view == "后台管理":
-        render_admin_page()
-        return True
-    return False
-
 
 SIDEBAR_NAV_ITEMS = [
     ("workbench", "建模工作台", "home"),
@@ -851,6 +871,16 @@ SIDEBAR_NAV_ITEMS = [
 
 SIDEBAR_VIEW_LABELS = {item_id: label for item_id, label, _ in SIDEBAR_NAV_ITEMS}
 SIDEBAR_LABEL_IDS = {label: item_id for item_id, label, _ in SIDEBAR_NAV_ITEMS}
+SIDEBAR_VIEW_TO_CURRENT = {
+    "workbench": "dashboard",
+    "tasks": "history",
+    "models": "models",
+    "guide": "guide",
+    "feedback": "feedback",
+    "admin": "admin",
+}
+CURRENT_VIEW_TO_SIDEBAR = {view: item_id for item_id, view in SIDEBAR_VIEW_TO_CURRENT.items()}
+CURRENT_VIEW_TO_SIDEBAR["modeling"] = "workbench"
 
 SIDEBAR_ICONS = {
     "home": '<svg viewBox="0 0 24 24"><path d="m3 11 9-8 9 8"/><path d="M5 10v10h14V10"/><path d="M10 20v-6h4v6"/></svg>',
@@ -864,79 +894,81 @@ SIDEBAR_ICONS = {
 
 
 def get_platform_view_from_query():
-    try:
-        raw = st.query_params.get("platform_view")
-    except Exception:
-        raw = None
-    item_id = raw[0] if isinstance(raw, list) else raw
-    return item_id if item_id in SIDEBAR_VIEW_LABELS else None
+    return None
 
 
 def render_sidebar_item(item_id, label, icon_name, active_id):
     active_class = " qiyan-sidebar-item-active" if item_id == active_id else ""
     return (
-        f'<a class="qiyan-sidebar-item{active_class}" href="?platform_view={item_id}">'
-        f'{SIDEBAR_ICONS[icon_name]}<span>{label}</span></a>'
+        f'<span class="qiyan-sidebar-item{active_class}">'
+        f'{SIDEBAR_ICONS[icon_name]}<span>{label}</span></span>'
     )
 
 
 def render_sidebar(user, active_id):
     role_label = "管理员" if user.get("role") == "admin" else "普通用户"
+    username = html.escape(str(user.get("username") or user.get("account_id") or "用户"))
     avatar_uri = image_data_uri(str(MASCOT_PATH))
     avatar_html = f'<img class="qiyan-sidebar-avatar" src="{avatar_uri}" alt="QiYan mascot" />' if avatar_uri else ""
-    items = []
-    for item_id, label, icon_name in SIDEBAR_NAV_ITEMS:
-        if item_id == "admin" and user.get("role") != "admin":
-            continue
-        items.append(render_sidebar_item(item_id, label, icon_name, active_id))
     with st.sidebar:
         st.markdown(
             f"""
+<style>
+div[class*="st-key-sidebar_nav_"] {{
+    height:0 !important; margin:0 !important; padding:0 !important; overflow:visible !important;
+}}
+div[class*="st-key-sidebar_nav_"] div.stButton {{
+    height:0 !important; margin:0 !important; padding:0 !important;
+}}
+div[class*="st-key-sidebar_nav_"] div.stButton > button {{
+    min-height:58px !important; height:58px !important; width:100% !important;
+    margin-top:-58px !important; padding:0 !important; opacity:0 !important;
+    border:0 !important; background:transparent !important; box-shadow:none !important;
+    cursor:pointer !important;
+}}
+</style>
 <div class="qiyan-sidebar-marker"></div>
 <div class="qiyan-sidebar-user">
   {avatar_html}
   <div class="qiyan-sidebar-user-copy">
-    <div class="qiyan-sidebar-name">开发用户</div>
+    <div class="qiyan-sidebar-name">{username}</div>
     <div class="qiyan-sidebar-role">角色：{role_label}</div>
   </div>
   <div class="qiyan-sidebar-arrow">⌄</div>
 </div>
-<nav class="qiyan-sidebar-nav">{"".join(items)}</nav>
-<div class="qiyan-sidebar-footer">
-  <div class="qiyan-sidebar-env"><span>{SIDEBAR_ICONS["leaf"]}环境提示</span><span>⌄</span></div>
-</div>
             """,
             unsafe_allow_html=True,
         )
-        if not st.session_state.get("chinese_font_name"):
-            st.caption("当前环境未检测到常用中文字体，导出静态图及报告时可能出现中文缺字。")
+        for item_id, label, icon_name in SIDEBAR_NAV_ITEMS:
+            if item_id == "admin" and user.get("role") != "admin":
+                continue
+            st.markdown(render_sidebar_item(item_id, label, icon_name, active_id), unsafe_allow_html=True)
+            if st.button(label, key=f"sidebar_nav_{item_id}", use_container_width=True):
+                navigate_to(SIDEBAR_VIEW_TO_CURRENT[item_id])
         if st.button("退出登录", key="logout_btn", use_container_width=True):
-            for key in ["authenticated_user", "active_platform_task_id", "user_id", "account_id", "username", "role", "is_authenticated"]:
-                st.session_state.pop(key, None)
+            clear_authenticated_session()
             st.rerun()
 
 
 def render_platform_navigation():
     user = current_user()
-    requested_id = get_platform_view_from_query()
-    active_id = requested_id or SIDEBAR_LABEL_IDS.get(st.session_state.get("platform_view"), "workbench")
-    if requested_id == "workbench":
-        st.session_state["page_mode"] = "home"
+    current_view = st.session_state.get("current_view", "dashboard")
+    active_id = CURRENT_VIEW_TO_SIDEBAR.get(current_view, "workbench")
     st.session_state["platform_view"] = SIDEBAR_VIEW_LABELS.get(active_id, "建模工作台")
     render_sidebar(user, active_id)
-    if active_id == "tasks":
+    if current_view == "history":
         render_task_history()
         return True
-    if active_id == "models":
+    if current_view == "models":
         render_model_library_page()
         return True
-    if active_id == "guide":
+    if current_view == "guide":
         render_new_user_guide()
         return True
-    if active_id == "feedback":
+    if current_view == "feedback":
         render_feedback_page()
         return True
-    if active_id == "admin":
+    if current_view == "admin":
         render_admin_page()
         return True
     return False
@@ -966,12 +998,20 @@ def inject_css():
     background-color:#F3F8FD;
     overflow:hidden;
 }
+html:has(.auth-page-marker),
+body:has(.auth-page-marker),
+[data-testid="stAppViewContainer"]:has(.auth-page-marker),
+[data-testid="stAppViewContainer"]:has(.auth-page-marker) > .main {
+    margin:0 !important;
+    padding:0 !important;
+}
 header[data-testid="stHeader"], .stAppHeader, [data-testid="stToolbar"], [data-testid="stDecoration"],
 #MainMenu, footer, [data-testid="stStatusWidget"] {
     display:none !important;
     visibility:hidden !important;
     height:0 !important;
 }
+[data-testid="collapsedControl"] { display:none !important; }
 [data-testid="stAppViewContainer"] > .main { padding-top:0 !important; }
 .block-container { max-width:1160px; padding-top:0.35rem; padding-bottom:2.2rem; }
 .auth-page-marker { height:0; margin:0; padding:0; }
@@ -1127,20 +1167,38 @@ div.st-key-auth_card input {
 div.st-key-auth_card input::placeholder {
     color:#8FA1B5 !important; font-size:16px !important; opacity:1 !important;
 }
-div.st-key-auth_card div.stButton > button {
+div.st-key-auth_card div[data-testid="stForm"] {
+    border:none !important;
+    padding:0 !important;
+    margin:0 !important;
+    background:transparent !important;
+    box-shadow:none !important;
+}
+div.st-key-auth_card div[data-testid="stForm"] > div {
+    border:none !important;
+    padding:0 !important;
+    margin:0 !important;
+    background:transparent !important;
+    box-shadow:none !important;
+}
+div.st-key-auth_card div.stButton > button,
+div.st-key-auth_card div.stFormSubmitButton > button {
     min-height:62px !important; height:62px !important; margin-top:16px !important;
     display:flex !important; align-items:center !important; justify-content:center !important;
     border-radius:12px !important; font-weight:760 !important; font-size:19px !important; line-height:normal !important;
     padding:0 1rem !important;
 }
-div.st-key-auth_card div.stButton > button p {
+div.st-key-auth_card div.stButton > button p,
+div.st-key-auth_card div.stFormSubmitButton > button p {
     margin:0 !important; line-height:normal !important; font-size:19px !important;
 }
-div.st-key-auth_card div.stButton > button[kind="primary"] {
+div.st-key-auth_card div.stButton > button[kind="primary"],
+div.st-key-auth_card div.stFormSubmitButton > button[kind="primary"] {
     background:linear-gradient(180deg, #0E7AF0 0%, #0061D7 100%) !important; border-color:#0D70E4 !important;
     box-shadow:0 12px 22px rgba(13,112,228,0.24) !important;
 }
-div.st-key-auth_card div.stButton > button[kind="primary"]:hover {
+div.st-key-auth_card div.stButton > button[kind="primary"]:hover,
+div.st-key-auth_card div.stFormSubmitButton > button[kind="primary"]:hover {
     background:linear-gradient(180deg, #0B70E0 0%, #005BC8 100%) !important; border-color:#0A66D6 !important;
 }
 .auth-inline-button-spacer { height:27px; }
@@ -1184,7 +1242,8 @@ div.st-key-register_send_phone div.stButton > button:active {
     background:#F3F8FF;
 }
 .block-container:has(.qiyan-dashboard-marker) {
-    max-width:none; width:100%; padding:24px 24px 24px 28px !important;
+    max-width:none; width:100%; padding:24px 24px 24px 52px !important;
+    display:grid; grid-template-columns:minmax(0, 1fr);
 }
 [data-testid="stSidebar"]:has(.qiyan-sidebar-marker) {
     width:328px !important; min-width:328px !important; background:#F3F8FF;
@@ -1194,7 +1253,7 @@ div.st-key-register_send_phone div.stButton > button:active {
 }
 [data-testid="stSidebar"]:has(.qiyan-sidebar-marker) [data-testid="stSidebarContent"] {
     margin:24px 0 24px 24px; padding:28px 24px !important; width:274px;
-    height:calc(100vh - 48px); box-sizing:border-box; overflow:hidden;
+    height:calc(100vh - 64px); box-sizing:border-box; overflow:visible;
     border-radius:26px; border:1px solid rgba(180,205,235,0.7);
     background:rgba(255,255,255,0.92);
     box-shadow:0 18px 44px rgba(47,105,170,0.12);
@@ -1221,14 +1280,11 @@ div.st-key-register_send_phone div.stButton > button:active {
     color:#005FE8 !important; background:linear-gradient(180deg, #EEF6FF 0%, #E8F2FF 100%);
     border-color:#E3EEFC; font-weight:760;
 }
-.qiyan-sidebar-footer { margin-top:92px; padding-top:28px; border-top:1px solid #E1ECF8; }
-.qiyan-sidebar-env { display:flex; align-items:center; justify-content:space-between; color:#31476A; font-size:17px; font-weight:650; margin-bottom:24px; padding:0 12px; }
-.qiyan-sidebar-env span { display:inline-flex; align-items:center; gap:16px; }
-.qiyan-sidebar-env svg { width:25px; height:25px; fill:none; stroke:currentColor; stroke-width:1.8; stroke-linecap:round; stroke-linejoin:round; }
 div.st-key-logout_btn div.stButton > button {
     height:58px !important; min-height:58px !important; border-radius:13px !important;
     color:#1F3657 !important; background:#FFFFFF !important; border:1px solid #0D65EA !important;
     font-size:17px !important; font-weight:650 !important;
+    margin-top:32px !important;
 }
 .qiyan-dashboard-marker { display:none; }
 .qiyan-main { min-height:calc(100vh - 48px); height:calc(100vh - 48px); overflow:auto; scrollbar-width:thin; }
@@ -1244,33 +1300,92 @@ div.st-key-logout_btn div.stButton > button {
 .qiyan-hero-brand { display:flex; align-items:center; gap:14px; margin-bottom:42px; min-height:42px; }
 .qiyan-hero-brand-image { max-width:230px; height:48px; object-fit:contain; object-position:left center; display:block; }
 .qiyan-hero-brand-fallback { display:flex; align-items:center; gap:14px; }
-.qiyan-molecule-mark { width:44px; height:44px; position:relative; display:inline-block; }
+.qiyan-molecule-mark { width:38px; height:38px; position:relative; display:inline-block; }
 .qiyan-molecule-mark::before, .qiyan-molecule-mark::after {
     content:""; position:absolute; border-radius:50%; background:#0D73EA; box-shadow:18px -12px 0 #22A6F3, 18px 12px 0 #0D55DE, 34px 0 0 #40C6EF;
 }
 .qiyan-molecule-mark::before { width:14px; height:14px; left:2px; top:15px; }
 .qiyan-molecule-mark::after { width:3px; height:38px; left:25px; top:4px; background:#72B9F4; transform:rotate(31deg); box-shadow:none; border-radius:999px; }
-.qiyan-hero-brand-name { color:#061947; font-size:31px; line-height:1.1; font-weight:820; }
+.qiyan-hero-brand-name { color:#061947; font-size:30px; line-height:1.1; font-weight:820; }
 .qiyan-hero-pill {
-    display:inline-flex; align-items:center; justify-content:center; min-height:36px; padding:0 18px;
+    display:inline-flex; align-items:center; justify-content:center; min-height:34px; padding:0 17px;
     border-radius:999px; color:#0567E9; background:#EEF6FF; border:1px solid #CFE2FA;
-    font-size:16px; line-height:1; font-weight:720; margin-bottom:32px;
+    font-size:0; line-height:1; font-weight:720; margin-bottom:16px;
+}
+.qiyan-hero-pill::before {
+    content:"\\6570 \\636E \\5EFA \\6A21 \\4E0E \\9A8C \\8BC1 \\4E2D \\5FC3";
+    font-size:15px;
 }
 .qiyan-hero-title {
-    color:#071942 !important; font-size:44px !important; line-height:1.15 !important;
-    font-weight:820 !important; letter-spacing:0 !important; margin:0 0 24px !important;
+    font-family:"STZhongsong", "华文中宋", "Songti SC", "Noto Serif SC", "Source Han Serif SC", "SimSun", serif !important;
+    color:#071942 !important; font-size:46px !important; line-height:1.06 !important;
+    font-weight:600 !important; letter-spacing:0.02em !important; margin:0 0 14px !important;
+    white-space:nowrap;
 }
-.qiyan-hero-subtitle { color:#253A5A; font-size:24px; line-height:1.25; font-weight:520; margin-bottom:22px; }
-.qiyan-hero-description { max-width:620px; color:#40536F; font-size:16px; line-height:1.82; }
-.qiyan-hero-description p { margin:0 0 18px; }
-.qiyan-hero-actions { display:flex; align-items:center; gap:24px; margin-top:46px; }
+.qiyan-hero-subtitle { color:#253A5A; font-size:0; line-height:1.2; font-weight:650; margin-bottom:12px; }
+.qiyan-hero-subtitle::before {
+    content:"\\6570 \\636E \\8D28 \\63A7  \\00B7  \\591A \\6A21 \\578B \\6BD4 \\8F83  \\00B7  \\5916 \\90E8 \\9A8C \\8BC1";
+    font-size:21px;
+}
+.qiyan-hero-description { max-width:760px; color:#40536F; font-size:16.5px; line-height:1.68; }
+.qiyan-hero-description p { margin:0 0 8px; }
+.qiyan-hero-actions { display:flex; align-items:center; gap:18px; margin-top:18px; }
 .qiyan-action-button {
-    height:58px; min-width:182px; display:inline-flex; align-items:center; justify-content:center; gap:11px;
+    height:50px; min-width:160px; display:inline-flex; align-items:center; justify-content:center; gap:10px;
     border-radius:12px; font-size:17px; line-height:1; font-weight:760; text-decoration:none !important;
 }
-.qiyan-action-button svg { width:22px; height:22px; fill:none; stroke:currentColor; stroke-width:2.1; stroke-linecap:round; stroke-linejoin:round; }
+.qiyan-action-button svg { width:20px; height:20px; fill:none; stroke:currentColor; stroke-width:2.1; stroke-linecap:round; stroke-linejoin:round; }
 .qiyan-action-primary { color:#FFFFFF !important; background:linear-gradient(180deg, #0E73F0 0%, #005CE4 100%); border:1px solid #075FE2; box-shadow:0 13px 22px rgba(0,92,228,0.2); }
-.qiyan-action-secondary { color:#005FE8 !important; background:#FFFFFF; border:1px solid #0D65EA; min-width:205px; }
+.qiyan-action-secondary { color:#005FE8 !important; background:#FFFFFF; border:1px solid #0D65EA; min-width:178px; }
+div.st-key-dashboard_home_native {
+    min-height:calc(100vh - 48px); height:calc(100vh - 48px); overflow:auto; scrollbar-width:thin;
+}
+div.st-key-dashboard_home_native > div {
+    display:flex; flex-direction:column; gap:24px;
+}
+div.st-key-dashboard_hero_card_native {
+    width:100%; min-height:610px; max-height:640px; box-sizing:border-box;
+    padding:48px 56px; border-radius:26px;
+    background:rgba(255,255,255,0.92); border:1px solid rgba(180,205,235,0.7);
+    box-shadow:0 18px 44px rgba(47,105,170,0.11);
+}
+div.st-key-dashboard_hero_card_native div[data-testid="stHorizontalBlock"] {
+    align-items:center; gap:52px;
+}
+div.st-key-dashboard_hero_card_native div.stButton > button {
+    height:50px !important; min-height:50px !important; border-radius:12px !important;
+    font-size:17px !important; line-height:1 !important; font-weight:760 !important;
+    cursor:pointer !important;
+}
+div.st-key-dashboard_hero_card_native div.stButton > button[kind="primary"] {
+    background:linear-gradient(180deg, #0E73F0 0%, #005CE4 100%) !important;
+    border-color:#075FE2 !important; color:#FFFFFF !important;
+    box-shadow:0 13px 22px rgba(0,92,228,0.2) !important;
+}
+div.st-key-dashboard_hero_card_native div.stButton > button:not([kind="primary"]) {
+    color:#005FE8 !important; background:#FFFFFF !important; border:1px solid #0D65EA !important;
+}
+div.st-key-dashboard_hero_actions {
+    margin-top:24px;
+}
+div.st-key-hero_start_modeling div.stButton > button,
+div.st-key-hero_open_guide div.stButton > button {
+    font-size:17px !important; font-weight:600 !important;
+}
+div.st-key-hero_start_modeling div.stButton > button p,
+div.st-key-hero_open_guide div.stButton > button p {
+    font-size:17px !important; font-weight:600 !important;
+}
+div.st-key-dashboard_hero_card_native div[data-testid="stImage"] img {
+    width:100%; height:550px; object-fit:cover; border-radius:25px; background:#EAF4FF;
+}
+div.st-key-onboarding_navigation_button {
+    height:0; margin:0 56px 0 auto; max-width:190px; position:relative; top:-260px; z-index:5; overflow:visible;
+}
+div.st-key-onboarding_navigation_button div.stButton > button {
+    height:48px !important; min-height:48px !important; border-radius:12px !important;
+    opacity:0 !important; cursor:pointer !important;
+}
 .qiyan-hero-visual { width:100%; height:550px; border-radius:25px; overflow:hidden; background:#EAF4FF; }
 .qiyan-hero-image { width:100%; height:100%; object-fit:cover; display:block; }
 .qiyan-onboarding-card {
@@ -1284,7 +1399,8 @@ div.st-key-logout_btn div.stButton > button {
     color:#071942 !important; font-size:28px !important; line-height:1.2 !important;
     font-weight:820 !important; margin:0 0 24px !important;
 }
-.qiyan-onboarding-copy p { color:#40536F; font-size:16px; line-height:1.55; margin:0; }
+.qiyan-onboarding-copy { transform:translateY(-8px); }
+.qiyan-onboarding-copy p { color:#40536F; font-size:17px; line-height:1.55; margin:0; }
 .qiyan-onboarding-action { justify-self:end; }
 .qiyan-onboarding-action .qiyan-action-button { min-width:190px; height:56px; }
 h1 { font-size:1.45rem !important; font-weight:760 !important; color:var(--qiyan-text); letter-spacing:0; }
@@ -1346,9 +1462,26 @@ div[data-testid="stMetric"] { background:#FFFFFF; border:1px solid var(--qiyan-b
 div[data-testid="stMetric"] label { color:var(--qiyan-muted) !important; font-size:0.76rem !important; }
 div[data-testid="stMetricValue"] { font-size:1.04rem !important; color:var(--qiyan-text) !important; font-weight:720 !important; }
 div[data-testid="stAlert"] { border-radius:9px !important; border-color:var(--qiyan-border) !important; padding:0.56rem 0.7rem !important; }
-div.stButton > button, div.stDownloadButton > button { height:42px !important; min-height:42px !important; border-radius:8px !important; border-color:#CBD4DE !important; background:#FFFFFF !important; color:var(--qiyan-text) !important; box-shadow:none !important; font-size:0.9rem !important; font-weight:620 !important; margin:0 !important; display:flex !important; align-items:center !important; justify-content:center !important; }
-div.stButton > button[kind="primary"], div.stDownloadButton > button[kind="primary"] { background:var(--qiyan-accent) !important; border-color:var(--qiyan-accent) !important; color:#FFFFFF !important; }
-div.stButton > button[kind="primary"]:hover, div.stDownloadButton > button[kind="primary"]:hover { background:var(--qiyan-accent-hover) !important; border-color:var(--qiyan-accent-hover) !important; }
+div.stButton > button, div.stDownloadButton > button, div.stFormSubmitButton > button { height:42px !important; min-height:42px !important; border-radius:8px !important; border-color:#CBD4DE !important; background:#FFFFFF !important; color:var(--qiyan-text) !important; box-shadow:none !important; font-size:0.9rem !important; font-weight:620 !important; margin:0 !important; display:flex !important; align-items:center !important; justify-content:center !important; }
+div.stButton > button[kind="primary"], div.stDownloadButton > button[kind="primary"], div.stFormSubmitButton > button[kind="primary"] { background:var(--qiyan-accent) !important; border-color:var(--qiyan-accent) !important; color:#FFFFFF !important; }
+div.stButton > button[kind="primary"]:hover, div.stDownloadButton > button[kind="primary"]:hover, div.stFormSubmitButton > button[kind="primary"]:hover { background:var(--qiyan-accent-hover) !important; border-color:var(--qiyan-accent-hover) !important; }
+div[data-testid="stForm"] div.stFormSubmitButton > button,
+div.st-key-auth_card div[data-testid="stForm"] div.stFormSubmitButton > button {
+    min-height:62px !important; height:62px !important; margin-top:16px !important;
+    border-radius:12px !important; border-color:#0D70E4 !important;
+    background:linear-gradient(180deg, #0E7AF0 0%, #0061D7 100%) !important;
+    color:#FFFFFF !important; box-shadow:0 12px 22px rgba(13,112,228,0.24) !important;
+    font-size:19px !important; font-weight:760 !important;
+}
+div[data-testid="stForm"] div.stFormSubmitButton > button:hover,
+div.st-key-auth_card div[data-testid="stForm"] div.stFormSubmitButton > button:hover {
+    background:linear-gradient(180deg, #0B70E0 0%, #005BC8 100%) !important;
+    border-color:#0A66D6 !important; color:#FFFFFF !important;
+}
+div[data-testid="stForm"] div.stFormSubmitButton > button p,
+div.st-key-auth_card div[data-testid="stForm"] div.stFormSubmitButton > button p {
+    color:#FFFFFF !important; font-size:19px !important; font-weight:760 !important;
+}
 div[data-testid="stProgress"] > div > div > div > div { background-color:var(--qiyan-accent) !important; }
 input[type="checkbox"]:checked { accent-color:var(--qiyan-accent) !important; }
 @media (max-height: 780px) and (min-width: 1081px) {
@@ -1375,7 +1508,7 @@ input[type="checkbox"]:checked { accent-color:var(--qiyan-accent) !important; }
     div.st-key-auth_card div[data-testid="stTabs"] [data-baseweb="tab-list"] { margin-bottom:18px; }
     div.st-key-auth_card div[data-baseweb="input"] { height:52px; min-height:52px; }
     div.st-key-auth_card div[data-testid="stTextInput"]::before { bottom:16px; }
-    div.st-key-auth_card div.stButton > button { min-height:56px !important; height:56px !important; margin-top:12px !important; }
+    div.st-key-auth_card div.stButton > button, div.st-key-auth_card div.stFormSubmitButton > button { min-height:56px !important; height:56px !important; margin-top:12px !important; }
     .auth-card-footer { margin-top:1rem; padding-top:0.78rem; }
 }
 @media (max-width: 1080px) {
@@ -1439,6 +1572,8 @@ input[type="checkbox"]:checked { accent-color:var(--qiyan-accent) !important; }
 
 def init_session_state():
     defaults = {
+        "authenticated": False,
+        "current_view": "dashboard",
         "page_mode": "home",
         "uploaded_filename": None,
         "safe_storage_filename": None,
@@ -3864,42 +3999,21 @@ def go_to_step(step_idx, validate_prior=True):
 
 
 def handle_step_query_param():
-    try:
-        raw = st.query_params.get("step_idx")
-    except Exception:
-        raw = None
-    if raw is None:
-        return
-    try:
-        target_idx = int(raw[0] if isinstance(raw, list) else raw)
-    except (TypeError, ValueError):
-        return
-    if target_idx != st.session_state.get("current_step_idx"):
-        go_to_step(target_idx)
+    return
 
 
 def handle_page_query_param():
-    try:
-        raw = st.query_params.get("page_mode")
-    except Exception:
-        raw = None
-    if raw is None:
-        return
-    mode = raw[0] if isinstance(raw, list) else raw
-    if mode in {"home", "workflow"}:
-        st.session_state["page_mode"] = mode
-        try:
-            st.query_params.clear()
-        except Exception:
-            pass
+    return
 
 
 def enter_workflow():
     st.session_state["page_mode"] = "workflow"
+    st.session_state["current_view"] = "modeling"
 
 
 def return_home():
     st.session_state["page_mode"] = "home"
+    st.session_state["current_view"] = "dashboard"
 
 
 def mark_step_completed(step_id):
@@ -4113,10 +4227,17 @@ def render_stepper():
             state_class = " skipped"
         can_go, _ = can_jump_to(idx)
         disabled_class = "" if can_go else " disabled"
-        href = f"?step_idx={idx}" if can_go and idx != st.session_state["current_step_idx"] else "#"
-        chips.append(f'<a class="step-chip{state_class}{disabled_class}" href="{href}">{prefix} {step_short_label(step)}</a>')
+        chips.append(f'<span class="step-chip{state_class}{disabled_class}">{prefix} {step_short_label(step)}</span>')
     chips.append("</div>")
     st.markdown("\n".join(chips), unsafe_allow_html=True)
+    step_cols = st.columns(min(len(steps), 6))
+    for idx, step in enumerate(steps):
+        can_go, _ = can_jump_to(idx)
+        if not can_go or idx == st.session_state["current_step_idx"]:
+            continue
+        with step_cols[idx % len(step_cols)]:
+            if st.button(step_short_label(step), key=f"step_nav_{idx}", use_container_width=True):
+                go_to_step(idx, validate_prior=False)
 
 
 def render_main_progress_bar():
@@ -4163,8 +4284,7 @@ def render_workflow_overview():
             state_class = " skipped"
         can_go, _ = can_jump_to(step_idx)
         disabled_class = "" if can_go else " disabled"
-        href = f"?step_idx={step_idx}" if can_go and step_idx != idx else "#"
-        chips.append(f'<a class="step-chip{state_class}{disabled_class}" href="{href}">{prefix} {step_short_label(step)}</a>')
+        chips.append(f'<span class="step-chip{state_class}{disabled_class}">{prefix} {step_short_label(step)}</span>')
     chips.append("</div>")
     st.markdown(
         f"""
@@ -4461,36 +4581,6 @@ def qiyan_brand_html():
     )
 
 
-def render_dashboard_hero_card():
-    hero_uri = image_data_uri(str(DASHBOARD_HERO_PATH))
-    hero_image = f'<img class="qiyan-hero-image" src="{hero_uri}" alt="医学数据建模主视觉" />' if hero_uri else ""
-    return f"""
-<section class="qiyan-hero-card">
-  <div class="qiyan-hero-copy">
-    <div class="qiyan-hero-brand">{qiyan_brand_html()}</div>
-    <div class="qiyan-hero-pill">医学科研数据建模平台</div>
-    <h1 class="qiyan-hero-title">医学数据智能建模与验证平台</h1>
-    <div class="qiyan-hero-subtitle">启研智模&nbsp;&nbsp;|&nbsp;&nbsp;QiYan MedModel</div>
-    <div class="qiyan-hero-description">
-      <p>启研智模致力于为医学研究者提供一站式数据建模与验证服务，覆盖数据质控、特征构建、模型训练、多模型比较与外部验证全流程。</p>
-      <p>平台内置多种先进机器学习算法与可视化工具，助力科研人员高效构建稳健、可解释、可复现的医学预测模型。</p>
-    </div>
-    <div class="qiyan-hero-actions">
-      <a class="qiyan-action-button qiyan-action-primary" href="?page_mode=workflow">
-        <svg viewBox="0 0 24 24"><path d="M8 5v14l11-7z"/></svg>
-        <span>开始建模</span>
-      </a>
-      <a class="qiyan-action-button qiyan-action-secondary" href="?platform_view=guide">
-        <svg viewBox="0 0 24 24"><path d="M8 4h10v16H6V6a2 2 0 0 1 2-2z"/><path d="M10 9h4M10 13h4M10 17h3"/></svg>
-        <span>查看新手引导</span>
-      </a>
-    </div>
-  </div>
-  <div class="qiyan-hero-visual">{hero_image}</div>
-</section>
-    """
-
-
 def render_dashboard_onboarding_card():
     onboarding_uri = image_data_uri(str(DASHBOARD_ONBOARDING_PATH))
     onboarding_image = f'<img class="qiyan-onboarding-image" src="{onboarding_uri}" alt="新手引导流程" />' if onboarding_uri else ""
@@ -4502,21 +4592,61 @@ def render_dashboard_onboarding_card():
     <p>先用 1 分钟了解上传数据、建模分析和报告导出流程。</p>
   </div>
   <div class="qiyan-onboarding-action">
-    <a class="qiyan-action-button qiyan-action-secondary" href="?platform_view=guide">
+    <span class="qiyan-action-button qiyan-action-secondary">
       <span>查看新手引导</span>
       <svg viewBox="0 0 24 24"><path d="M5 12h14"/><path d="m13 6 6 6-6 6"/></svg>
-    </a>
+    </span>
   </div>
 </section>
     """
 
 
 def render_dashboard_home():
-    return render_dashboard_hero_card() + render_dashboard_onboarding_card()
+    return render_dashboard_onboarding_card()
+
+
+def render_dashboard_hero_native():
+    with st.container(key="dashboard_hero_card_native"):
+        copy_col, visual_col = st.columns([0.95, 1.05], gap="large")
+        with copy_col:
+            st.markdown(f'<div class="qiyan-hero-brand">{qiyan_brand_html()}</div>', unsafe_allow_html=True)
+            st.markdown(
+                """
+<div class="qiyan-hero-pill">数据建模与验证中心</div>
+<h1 class="qiyan-hero-title">医学数据智能建模与验证平台</h1>
+<div class="qiyan-hero-subtitle">数据质控 · 多模型比较 · 外部验证</div>
+<div class="qiyan-hero-description">
+  <p>启研智模致力于为医学研究者提供一站式数据建模与验证服务，覆盖数据质控、特征构建、模型训练、多模型比较与外部验证全流程。</p>
+  <p>平台内置多种先进机器学习算法与可视化工具，助力科研人员高效构建稳健、可解释、可复现的医学预测模型。</p>
+</div>
+                """,
+                unsafe_allow_html=True,
+            )
+            with st.container(key="dashboard_hero_actions"):
+                btn_col1, btn_col2, btn_spacer = st.columns([1.05, 1.25, 3.7])
+                with btn_col1:
+                    if st.button("▷  开始建模", key="hero_start_modeling", type="primary", use_container_width=True):
+                        navigate_to("modeling")
+                with btn_col2:
+                    if st.button("查看新手引导", key="hero_open_guide", use_container_width=True):
+                        navigate_to("guide")
+        with visual_col:
+            if DASHBOARD_HERO_PATH.exists():
+                st.image(str(DASHBOARD_HERO_PATH), use_container_width=True)
+
+
+def render_onboarding_navigation_button():
+    with st.container(key="onboarding_navigation_button"):
+        if st.button("查看新手引导", key="dashboard_onboarding_guide", use_container_width=True):
+            navigate_to("guide")
 
 
 def render_home_page():
-    render_app_shell(render_dashboard_home())
+    st.markdown('<div class="qiyan-dashboard-marker"></div>', unsafe_allow_html=True)
+    with st.container(key="dashboard_home_native"):
+        render_dashboard_hero_native()
+        st.markdown(render_dashboard_home(), unsafe_allow_html=True)
+        render_onboarding_navigation_button()
 
 
 def render_header():
@@ -4540,7 +4670,7 @@ def render_header():
   </div>
   <div class="workflow-header-actions">
     <div class="status-strip">{status_strip}</div>
-    <a class="workflow-home-link" href="?page_mode=home">返回首页</a>
+    <span class="workflow-home-link">返回首页</span>
   </div>
 </div>
         """,
@@ -4550,6 +4680,8 @@ def render_header():
 
 def render_workflow_page():
     render_header()
+    if st.button("返回首页", key="workflow_return_home"):
+        navigate_to("dashboard")
     render_active_task_status()
     render_stepper()
     step_id = current_step()["id"]
@@ -8837,9 +8969,10 @@ def main():
     if render_platform_navigation():
         return
     init_wizard_state()
-    handle_page_query_param()
-    if st.session_state.get("page_mode") == "workflow":
-        handle_step_query_param()
+    if st.session_state.get("current_view") == "modeling":
+        st.session_state["page_mode"] = "workflow"
+    elif st.session_state.get("current_view") == "dashboard":
+        st.session_state["page_mode"] = "home"
     st.markdown('<div id="app-top-anchor"></div>', unsafe_allow_html=True)
     scroll_to_top_if_needed()
     if st.session_state.get("page_mode") == "home":
