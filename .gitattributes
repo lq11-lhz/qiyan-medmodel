@@ -1,12 +1,9 @@
-*.py text eol=lf
-*.css text eol=lf
-*.md text eol=lf
-*.sh text eol=lf
-*.txt text eol=lf
-*.json text eol=lf
-*.yml text eol=lf
-*.yaml text eol=lf
+# Keep UI refactor files stable without renormalizing the whole legacy project.
+.gitattributes text eol=lf
+app.py text eol=lf
+qiyan_ui/** text eol=lf
 
+# Binary assets
 *.png binary
 *.jpg binary
 *.jpeg binary
