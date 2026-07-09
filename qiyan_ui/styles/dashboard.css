@@ -32,7 +32,7 @@
     font-size:0; line-height:1; font-weight:720; margin-bottom:16px;
 }
 .qiyan-hero-pill::before {
-    content:"\\6570 \\636E \\5EFA \\6A21 \\4E0E \\9A8C \\8BC1 \\4E2D \\5FC3";
+    content:"数据建模与验证中心";
     font-size:15px;
 }
 .qiyan-hero-title {
@@ -43,7 +43,7 @@
 }
 .qiyan-hero-subtitle { color:#253A5A; font-size:0; line-height:1.2; font-weight:650; margin-bottom:12px; }
 .qiyan-hero-subtitle::before {
-    content:"\\6570 \\636E \\8D28 \\63A7  \\00B7  \\591A \\6A21 \\578B \\6BD4 \\8F83  \\00B7  \\5916 \\90E8 \\9A8C \\8BC1";
+    content:"数据质控 · 多模型比较 · 外部验证";
     font-size:21px;
 }
 .qiyan-hero-description { max-width:760px; color:#40536F; font-size:16.5px; line-height:1.68; }
