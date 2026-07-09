@@ -1,0 +1,16 @@
+:root {
+    --qiyan-bg:#F6F8FC;
+    --qiyan-card:#FFFFFF;
+    --qiyan-card-soft:#F8FBFD;
+    --qiyan-text:#1F2D3D;
+    --qiyan-muted:#6B7280;
+    --qiyan-border:#E7EDF5;
+    --qiyan-accent:#2F6FA5;
+    --qiyan-accent-hover:#285D88;
+    --qiyan-accent-soft:#EEF5FB;
+    --qiyan-notice:#FAF6EA;
+    --qiyan-radius:16px;
+    --qiyan-radius-lg:22px;
+    --qiyan-shadow:0 10px 28px rgba(47,111,165,0.08);
+}
+.stApp { background:var(--qiyan-bg); color:var(--qiyan-text); }

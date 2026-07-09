@@ -1,0 +1,32 @@
+"""Asset helpers for the QiYan MedModel UI layer."""
+
+import base64
+from pathlib import Path
+
+import streamlit as st
+
+from qiyan_ui.config import MASCOT_LOGO_PATH, MASCOT_PATH
+
+
+@st.cache_data(show_spinner=False)
+def image_data_uri(path_str):
+    path = Path(path_str)
+    if not path.exists() and path.name == MASCOT_LOGO_PATH.name:
+        path = MASCOT_PATH
+    path = Path(path)
+    if not path.exists() or not path.is_file():
+        return None
+    try:
+        encoded = base64.b64encode(path.read_bytes()).decode("ascii")
+    except OSError:
+        return None
+    suffix = path.suffix.lower().lstrip(".") or "png"
+    mime = "jpeg" if suffix in {"jpg", "jpeg"} else suffix
+    return f"data:image/{mime};base64,{encoded}"
+
+
+def mascot_img_html(class_name="mascot-img", alt="QiYan MedModel mascot", path=None):
+    uri = image_data_uri(str(path or MASCOT_LOGO_PATH))
+    if not uri:
+        return '<div class="mascot-fallback">启研智模<br/>QiYan MedModel</div>'
+    return f'<img class="{class_name}" src="{uri}" alt="{alt}" />'

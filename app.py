@@ -1,6 +1,5 @@
 import os
 import time
-import base64
 import json
 import html
 from io import BytesIO
@@ -102,24 +101,30 @@ from src import platform_services as platform
 from services import model_service
 from services import job_service, storage_service
 from cloud_app import jobs as cloud_jobs
+from qiyan_ui.assets import image_data_uri, mascot_img_html
+from qiyan_ui.config import (
+    APP_NAME,
+    APP_ENGLISH_NAME,
+    APP_SUBTITLE,
+    FULL_APP_NAME,
+    APP_DESCRIPTION,
+    EXPORT_PREFIX,
+    BASE_DIR,
+    BRAND_DIR,
+    LOGIN_ASSET_DIR,
+    DASHBOARD_ASSET_DIR,
+    MASCOT_PATH,
+    MASCOT_LOGO_PATH,
+    LOGIN_BG_PATH,
+    DASHBOARD_HERO_PATH,
+    DASHBOARD_ONBOARDING_PATH,
+    DASHBOARD_BRAND_LOCKUP_PATH,
+    GUIDE_ASSET_DIR,
+    GUIDE_PRECHECK_PATH,
+)
+from qiyan_ui.styles import inject_qiyan_styles
 
 
-APP_NAME = "启研智模"
-APP_ENGLISH_NAME = "QiYan MedModel"
-APP_SUBTITLE = "医学数据智能建模与验证平台"
-FULL_APP_NAME = f"{APP_NAME}｜{APP_ENGLISH_NAME}"
-APP_DESCRIPTION = "面向临床数据、组学数据与科研 Excel 的机器学习建模工具。"
-EXPORT_PREFIX = "QiYan_MedModel"
-BASE_DIR = Path(__file__).resolve().parents[0]
-BRAND_DIR = BASE_DIR / "assets" / "brand"
-LOGIN_ASSET_DIR = BASE_DIR / "assets" / "login"
-DASHBOARD_ASSET_DIR = BASE_DIR / "assets" / "dashboard"
-MASCOT_PATH = BRAND_DIR / "qiyan_mascot_cat.png"
-MASCOT_LOGO_PATH = BRAND_DIR / "qiyan_mascot_cat_logo.png"
-LOGIN_BG_PATH = LOGIN_ASSET_DIR / "qiyan_login_bg_soft.png"
-DASHBOARD_HERO_PATH = DASHBOARD_ASSET_DIR / "qiyan_dashboard_hero_illustration.png"
-DASHBOARD_ONBOARDING_PATH = DASHBOARD_ASSET_DIR / "qiyan_dashboard_onboarding_illustration.png"
-DASHBOARD_BRAND_LOCKUP_PATH = DASHBOARD_ASSET_DIR / "qiyan_dashboard_brand_logo_lockup_transparent.png"
 REPORT_TITLE = "启研智模｜QiYan MedModel 医学数据智能建模分析报告"
 
 STEPS = [
@@ -202,29 +207,6 @@ plt.rcParams.update({
 
 st.set_page_config(page_title=FULL_APP_NAME, layout="wide")
 
-
-@st.cache_data(show_spinner=False)
-def image_data_uri(path_str):
-    path = Path(path_str)
-    if not path.exists() and path.name == MASCOT_LOGO_PATH.name:
-        path = MASCOT_PATH
-    path = Path(path)
-    if not path.exists() or not path.is_file():
-        return None
-    try:
-        encoded = base64.b64encode(path.read_bytes()).decode("ascii")
-    except OSError:
-        return None
-    suffix = path.suffix.lower().lstrip(".") or "png"
-    mime = "jpeg" if suffix in {"jpg", "jpeg"} else suffix
-    return f"data:image/{mime};base64,{encoded}"
-
-
-def mascot_img_html(class_name="mascot-img", alt="QiYan MedModel mascot", path=None):
-    uri = image_data_uri(str(path or MASCOT_LOGO_PATH))
-    if not uri:
-        return '<div class="mascot-fallback">启研智模<br/>QiYan MedModel</div>'
-    return f'<img class="{class_name}" src="{uri}" alt="{alt}" />'
 
 
 AUTH_ICONS = {
@@ -680,21 +662,126 @@ def record_feature_use(feature_name, action_name, page_name=None, metadata=None)
                                  action_name, current_task_id(), metadata)
 
 
+def qiyan_guide_process_step(number, title, text, tag):
+    return f"""
+<article class="qiyan-guide-step">
+  <div class="qiyan-guide-step-meta">
+    <span class="qiyan-guide-step-number">{html.escape(str(number))}</span>
+    <span class="qiyan-guide-step-tag">{html.escape(tag)}</span>
+  </div>
+  <div class="qiyan-guide-step-copy">
+    <h3>{html.escape(title)}</h3>
+    <p>{html.escape(text)}</p>
+  </div>
+</article>
+    """
+
+
 def render_new_user_guide():
-    st.markdown("## 新手上手指引")
-    st.caption("适用于准备开展预测建模或外部验证的医学科研用户。")
-    steps = [
-        ("1. 上传数据", "上传 Excel 或 CSV。每行建议代表一名研究对象，每列代表一个变量；请先去除直接身份信息。"),
-        ("2. 选择 sheet", "Excel 含多个工作表时，选择真正用于分析的临床数据表，系统会保留中文表名和变量名。"),
-        ("3. 选择目标变量", "选择希望预测的结局，例如“治疗结局”或“是否复发”，并确认阳性类别，例如“复发”或“有效”。"),
-        ("4. 选择训练方式", "快速建模适合初步探索；标准建模适合正式分析，可比较多个模型并进行分层交叉验证。"),
-        ("5. 查看模型对比", "重点查看 AUC、敏感度、特异度及训练集与测试集差距，避免只依据准确率判断。"),
-        ("6. 阅读验证图表", "ROC 观察区分能力；特征重要性用于解释入模变量；有独立队列时再上传外部验证集评估泛化表现。"),
-        ("7. 导出报告", "确认结果后导出 Word 医学分析报告和 Excel 结果表，结合研究设计与临床意义进行解释。"),
-    ]
-    for title, text in steps:
-        st.markdown(f"**{title}**  \n{text}")
-    st.info("平台不替代统计方案审查或临床判断。原始医学数据仅用于当前分析，不应包含可识别个人身份的信息。")
+    if not DASHBOARD_ONBOARDING_PATH.exists():
+        st.error(f"缺少新手引导说明图片：{DASHBOARD_ONBOARDING_PATH}")
+        return
+
+    flow_items = ["上传数据", "数据质控", "特征筛选", "模型训练", "外部验证", "报告导出"]
+    tag_html = "".join(f"<span>{html.escape(item)}</span>" for item in flow_items)
+
+    st.markdown('<div class="qiyan-guide-shell-marker"></div>', unsafe_allow_html=True)
+
+    with st.container(key="guide_shell"):
+        with st.container(key="guide_intro"):
+            copy_col, visual_col = st.columns([1.1, 0.36], gap="large")
+            with copy_col:
+                st.markdown(
+                    f"""
+<section class="qiyan-guide-intro-copy">
+  <div class="qiyan-guide-badge">QiYan MedModel / 新手引导</div>
+  <h1>新手上手指引</h1>
+  <p>按照六个医学科研建模环节，完成一次可复核的建模分析。</p>
+  <div class="qiyan-guide-tags">{tag_html}</div>
+</section>
+                    """,
+                    unsafe_allow_html=True,
+                )
+                with st.container(key="guide_intro_actions"):
+                    start_col, back_col, spacer_col = st.columns([0.38, 0.38, 0.24], gap="medium")
+                    with start_col:
+                        if st.button("开始建模", key="guide_start_modeling", type="primary", use_container_width=True):
+                            navigate_to("modeling")
+                    with back_col:
+                        if st.button("返回工作台", key="guide_back_dashboard", use_container_width=True):
+                            navigate_to("dashboard")
+            with visual_col:
+                with st.container(key="guide_intro_visual"):
+                    st.image(str(DASHBOARD_ONBOARDING_PATH), use_container_width=True)
+
+        steps = [
+            ("01", "上传数据", "上传 Excel / CSV 数据表，确认样本、变量和结局字段。", "数据入口"),
+            ("02", "数据质控", "检查缺失值、变量类型和异常分布，确认数据可建模。", "质量检查"),
+            ("03", "特征筛选", "根据研究任务选择候选变量，形成可解释的特征集合。", "变量选择"),
+            ("04", "模型训练", "选择建模模式和算法，完成训练、评估和模型比较。", "模型构建"),
+            ("05", "外部验证", "如有外部数据，可验证模型在新数据上的泛化表现。", "泛化验证"),
+            ("06", "报告导出", "导出结果图表和分析报告，便于复核、归档和交流。", "结果沉淀"),
+        ]
+        with st.container(key="guide_process"):
+            st.markdown(
+                '<section class="qiyan-guide-process-head"><h2>六步完成一次医学建模分析</h2><p>从数据上传到报告导出，每一步都围绕可解释、可追溯和可复核展开。</p></section>'
+                '<div class="qiyan-guide-step-grid">'
+                + "".join(
+                    qiyan_guide_process_step(number, title, text, tag) for number, title, text, tag in steps
+                )
+                + "</div>",
+                unsafe_allow_html=True,
+            )
+
+        with st.container(key="guide_action_grid"):
+            left_card, right_card = st.columns([1.1, 0.9], gap="large")
+            with left_card:
+                with st.container(key="guide_prepare_card"):
+                    st.markdown(
+                        """
+<section class="qiyan-guide-card-head">
+  <h2>开始前的检查清单</h2>
+  <p>建议先确认数据结构和研究目标，避免后续建模中断。</p>
+</section>
+                        """,
+                        unsafe_allow_html=True,
+                    )
+                    check_copy, check_visual = st.columns([0.78, 0.22], gap="medium")
+                    with check_copy:
+                        checklist_left = ["数据表已准备就绪", "结局变量已经明确", "分类变量编码确认"]
+                        checklist_right = ["缺失值处理策略确认", "外部验证数据可选", "不包含可识别身份信息"]
+                        left_html = "".join(f"<li>{html.escape(item)}</li>" for item in checklist_left)
+                        right_html = "".join(f"<li>{html.escape(item)}</li>" for item in checklist_right)
+                        st.markdown(
+                            f'<div class="qiyan-guide-checklist-grid"><ul>{left_html}</ul><ul>{right_html}</ul></div>',
+                            unsafe_allow_html=True,
+                        )
+                    with check_visual:
+                        if GUIDE_PRECHECK_PATH.exists():
+                            st.image(str(GUIDE_PRECHECK_PATH), use_container_width=True)
+            with right_card:
+                with st.container(key="guide_next_card"):
+                    st.markdown(
+                        """
+<section class="qiyan-guide-card-head">
+  <h2>下一步操作</h2>
+</section>
+<div class="qiyan-guide-action-list">
+  <div class="qiyan-guide-action-item"><strong>已有数据</strong><span>直接进入建模流程，上传表格并完成质控。</span></div>
+  <div class="qiyan-guide-action-item"><strong>还在准备数据</strong><span>先按检查清单整理变量、结局和外部验证数据。</span></div>
+  <div class="qiyan-guide-action-item"><strong>需要反馈</strong><span>如果流程中遇到问题，可以提交反馈留言。</span></div>
+</div>
+                        """,
+                        unsafe_allow_html=True,
+                    )
+                    with st.container(key="guide_next_actions"):
+                        model_col, feedback_col = st.columns([1, 1], gap="medium")
+                        with model_col:
+                            if st.button("开始建模", key="guide_next_start_modeling", type="primary", use_container_width=True):
+                                navigate_to("modeling")
+                        with feedback_col:
+                            if st.button("反馈留言", key="guide_feedback", use_container_width=True):
+                                navigate_to("feedback")
 
 
 def render_task_history():
@@ -975,599 +1062,7 @@ def render_platform_navigation():
 
 
 def inject_css():
-    st.markdown(
-        """
-<style>
-:root {
-    --qiyan-bg:#F6F8FC;
-    --qiyan-card:#FFFFFF;
-    --qiyan-card-soft:#F8FBFD;
-    --qiyan-text:#1F2D3D;
-    --qiyan-muted:#6B7280;
-    --qiyan-border:#E7EDF5;
-    --qiyan-accent:#2F6FA5;
-    --qiyan-accent-hover:#285D88;
-    --qiyan-accent-soft:#EEF5FB;
-    --qiyan-notice:#FAF6EA;
-    --qiyan-radius:16px;
-    --qiyan-radius-lg:22px;
-    --qiyan-shadow:0 10px 28px rgba(47,111,165,0.08);
-}
-.stApp { background:var(--qiyan-bg); color:var(--qiyan-text); }
-.stApp:has(.auth-page-marker) {
-    background-color:#F3F8FD;
-    overflow:hidden;
-}
-html:has(.auth-page-marker),
-body:has(.auth-page-marker),
-[data-testid="stAppViewContainer"]:has(.auth-page-marker),
-[data-testid="stAppViewContainer"]:has(.auth-page-marker) > .main {
-    margin:0 !important;
-    padding:0 !important;
-}
-header[data-testid="stHeader"], .stAppHeader, [data-testid="stToolbar"], [data-testid="stDecoration"],
-#MainMenu, footer, [data-testid="stStatusWidget"] {
-    display:none !important;
-    visibility:hidden !important;
-    height:0 !important;
-}
-[data-testid="collapsedControl"] { display:none !important; }
-[data-testid="stAppViewContainer"] > .main { padding-top:0 !important; }
-.block-container { max-width:1160px; padding-top:0.35rem; padding-bottom:2.2rem; }
-.auth-page-marker { height:0; margin:0; padding:0; }
-.block-container:has(.auth-page-marker) {
-    position:relative; z-index:1; max-width:none; width:100%; height:100vh;
-    padding:0 !important; overflow:hidden;
-}
-div.st-key-auth_page_root {
-    position:relative; isolation:isolate; width:100%; min-height:100vh; height:100vh; overflow:hidden;
-}
-div.st-key-auth_page_root > div {
-    position:relative; min-height:100vh; height:100vh; gap:0 !important;
-}
-div.st-key-auth_page_root div[data-testid="stElementContainer"]:has(.auth-background-layer) {
-    position:absolute; inset:0; z-index:0; pointer-events:none;
-}
-.auth-background-layer {
-    position:absolute; inset:0; width:100%; height:100%; z-index:0;
-}
-div.st-key-auth_page_root div[data-testid="stHorizontalBlock"]:has(.auth-brand-panel) {
-    position:relative; z-index:1; display:grid !important;
-    grid-template-columns:660px 130px 570px;
-    column-gap:0;
-    width:min(calc(100vw - 72px), 1520px); height:100vh;
-    margin:0 auto; align-items:center; justify-content:center;
-    transform:translateY(-8px);
-}
-div.st-key-auth_page_root div[data-testid="stHorizontalBlock"]:has(.auth-brand-panel) > div[data-testid="stColumn"] {
-    width:auto !important; min-width:0 !important; flex:none !important;
-}
-.auth-brand-panel {
-    position:relative; width:100%; max-width:660px; padding:0;
-    display:flex; flex-direction:column; justify-content:center;
-    transform:translateY(-42px);
-}
-.qiyan-home-spacer { width:100%; min-height:1px; pointer-events:none; }
-.auth-brand-lockup { position:relative; z-index:1; display:flex; align-items:center; gap:1rem; margin-bottom:0.86rem; }
-.auth-logo {
-    width:78px; height:78px; display:flex; align-items:center; justify-content:center; overflow:hidden;
-    border:1px solid #D6E4F5; border-radius:20px; background:rgba(255,255,255,0.84);
-    box-shadow:0 10px 24px rgba(47,111,165,0.08);
-}
-.auth-logo-img { width:82px; height:82px; object-fit:cover; display:block; }
-.auth-name-cn { color:#152E50; font-size:1.96rem; font-weight:760; line-height:1.12; letter-spacing:0.04em; }
-.auth-name-en { margin-top:0.3rem; color:#2F69AE; font-size:0.96rem; font-weight:700; letter-spacing:0.08em; }
-.auth-kicker {
-    position:relative; z-index:1; display:inline-flex; align-self:flex-start; align-items:center;
-    color:#3678C9; background:rgba(232,243,255,0.78); border:1px solid #BDD9F5;
-    border-radius:999px; min-width:210px; min-height:38px; justify-content:center;
-    padding:0.36rem 0.98rem; font-size:0.9rem; font-weight:700; margin-bottom:0.82rem;
-    box-shadow:0 5px 14px rgba(47,111,165,0.08);
-}
-.auth-title {
-    font-family:"STZhongsong", "华文中宋", "Songti SC", "Noto Serif SC", "Source Han Serif SC", "SimSun", serif !important;
-    position:relative; z-index:1; max-width:650px; color:#172A3D !important;
-    font-size:clamp(3.2rem, 3.5vw, 3.98rem) !important;
-    font-weight:600 !important; line-height:1.12 !important; letter-spacing:0.04em !important;
-    margin:0 0 0.58rem 0 !important;
-}
-.auth-description {
-    position:relative; z-index:1; max-width:620px; margin:0 0 1.08rem 0;
-    color:#405A77; font-size:0.98rem; line-height:1.64;
-}
-.auth-feature-grid {
-    position:relative; z-index:1; display:grid; grid-template-columns:repeat(4, minmax(0, 1fr));
-    gap:16px; width:100%; max-width:660px; margin-bottom:0;
-}
-.auth-feature-chip {
-    position:relative; min-height:154px; display:flex; flex-direction:column; align-items:center; justify-content:center;
-    gap:0; padding:20px 14px 18px; text-align:center; color:#203A59; overflow:hidden;
-    border-radius:18px; border:1px solid rgba(185,210,236,0.68);
-    background:linear-gradient(180deg, rgba(255,255,255,0.9) 0%, rgba(247,252,255,0.82) 100%);
-    box-shadow:0 14px 30px rgba(35,91,145,0.085), 0 2px 8px rgba(35,91,145,0.035), inset 0 1px 0 rgba(255,255,255,0.95);
-    transition:transform 140ms ease, box-shadow 140ms ease, border-color 140ms ease;
-}
-.auth-feature-chip::before {
-    content:""; position:absolute; left:14px; right:14px; top:0; height:1px;
-    background:linear-gradient(90deg, transparent, rgba(255,255,255,0.95), transparent);
-}
-.auth-feature-chip:hover {
-    transform:translateY(-2px);
-    border-color:rgba(155,195,232,0.78);
-    box-shadow:0 18px 34px rgba(35,91,145,0.105), 0 3px 10px rgba(35,91,145,0.04), inset 0 1px 0 rgba(255,255,255,0.95);
-}
-.auth-feature-icon {
-    width:46px; height:46px; flex:0 0 auto; display:flex; align-items:center; justify-content:center;
-    color:#0E73EB; border-radius:14px;
-    background:linear-gradient(180deg, #F3F9FF 0%, #E6F2FF 100%);
-    border:1px solid rgba(172,207,244,0.7); margin-bottom:14px;
-    box-shadow:0 7px 14px rgba(14,115,235,0.09);
-}
-.auth-feature-icon svg {
-    width:28px; height:28px; fill:none; stroke:currentColor; stroke-width:1.9;
-    stroke-linecap:round; stroke-linejoin:round;
-}
-.auth-feature-title { color:#102A4B; font-size:16px; font-weight:760; line-height:1.32; margin-bottom:7px; white-space:nowrap; }
-.auth-feature-copy { color:#4F6884; font-size:13px; line-height:1.5; font-weight:520; }
-div.st-key-auth_card {
-    width:570px; min-height:720px; max-width:100%; margin:0 0 0 auto; padding:48px 58px 40px !important;
-    box-sizing:border-box; max-height:calc(100vh - 64px); overflow:hidden; scrollbar-width:none;
-    border:1px solid rgba(228,236,244,0.74); border-radius:28px; background:rgba(255,255,255,0.93);
-    box-shadow:0 20px 48px rgba(38,68,100,0.1), 0 2px 8px rgba(38,68,100,0.03);
-    backdrop-filter:blur(3px);
-}
-.auth-card-marker { height:0; }
-.auth-card-header { margin-bottom:24px; }
-.auth-card-brand { display:flex; align-items:center; gap:0.86rem; margin-bottom:26px; }
-.auth-card-logo { width:58px; height:58px; border-radius:15px; overflow:hidden; background:var(--qiyan-accent-soft); border:1px solid #DCE8F1; display:flex; align-items:center; justify-content:center; }
-.auth-card-logo-img { display:block; width:62px; height:62px; object-fit:cover; }
-.auth-card-overline { color:#183451; font-size:1.08rem; line-height:1.25; font-weight:760; }
-.auth-card-brand-en { color:#1C68BA; font-size:0.72rem; line-height:1.2; letter-spacing:0.08em; font-weight:700; margin-top:0.22rem; }
-.auth-card-title { color:#142D4C; font-size:2rem; font-weight:760; line-height:1.28; margin-bottom:0.78rem; }
-.auth-card-copy { max-width:395px; color:#5E7690; font-size:0.91rem; line-height:1.76; }
-div.st-key-auth_card div[data-testid="stTabs"] [data-baseweb="tab-list"] {
-    height:52px; display:flex; align-items:center; gap:0; padding:4px; border-radius:11px;
-    border:1px solid #D6E5F4; background:#EDF4FB; margin-bottom:26px;
-}
-div.st-key-auth_card div[data-testid="stTabs"] button[role="tab"] {
-    flex:1; display:flex; align-items:center; justify-content:center; height:44px; min-height:44px;
-    border-radius:9px; color:#657A91; font-weight:700; font-size:16px; line-height:normal;
-    border:none; background:transparent; padding:0 !important;
-}
-div.st-key-auth_card div[data-testid="stTabs"] button[role="tab"] p {
-    margin:0 !important; line-height:normal !important; font-size:16px !important;
-}
-div.st-key-auth_card div[data-testid="stTabs"] button[role="tab"][aria-selected="true"] {
-    color:#0E67D7; background:#FFFFFF; border:1px solid #2B8CFF; box-shadow:0 2px 9px rgba(47,111,165,0.1);
-}
-div.st-key-auth_card div[data-testid="stTabs"] [data-baseweb="tab-highlight"],
-div.st-key-auth_card div[data-testid="stTabs"] [data-baseweb="tab-border"] {
-    display:none;
-}
-div.st-key-auth_card label {
-    color:#203A59 !important; font-size:15px !important; font-weight:700 !important; line-height:1.4 !important;
-}
-div.st-key-auth_card div[data-testid="stTextInput"] { position:relative; }
-div.st-key-auth_card div[data-testid="stTextInput"]::before {
-    content:""; position:absolute; z-index:2; left:17px; bottom:20px; width:20px; height:20px;
-    background:center / contain no-repeat url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='%2394A8BE' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M20 21a8 8 0 0 0-16 0'/%3E%3Ccircle cx='12' cy='7' r='4'/%3E%3C/svg%3E");
-}
-div.st-key-auth_card div[data-testid="stTextInput"]:has(input[type="password"])::before {
-    background-image:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='%2394A8BE' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Crect x='5' y='10' width='14' height='11' rx='2'/%3E%3Cpath d='M8 10V7a4 4 0 0 1 8 0v3'/%3E%3C/svg%3E");
-}
-div.st-key-auth_card div[data-baseweb="input"] {
-    height:60px; min-height:60px; display:flex; align-items:center;
-    border-radius:12px; background:#FDFEFF; border-color:#D5E2EF;
-}
-div.st-key-auth_card input {
-    height:100% !important; min-height:0 !important; padding-left:50px !important; padding-right:16px !important;
-    padding-top:0 !important; padding-bottom:0 !important; font-size:16px !important;
-    line-height:normal !important; color:#1F2D3D;
-}
-div.st-key-auth_card input::placeholder {
-    color:#8FA1B5 !important; font-size:16px !important; opacity:1 !important;
-}
-div.st-key-auth_card div[data-testid="stForm"] {
-    border:none !important;
-    padding:0 !important;
-    margin:0 !important;
-    background:transparent !important;
-    box-shadow:none !important;
-}
-div.st-key-auth_card div[data-testid="stForm"] > div {
-    border:none !important;
-    padding:0 !important;
-    margin:0 !important;
-    background:transparent !important;
-    box-shadow:none !important;
-}
-div.st-key-auth_card div.stButton > button,
-div.st-key-auth_card div.stFormSubmitButton > button {
-    min-height:62px !important; height:62px !important; margin-top:16px !important;
-    display:flex !important; align-items:center !important; justify-content:center !important;
-    border-radius:12px !important; font-weight:760 !important; font-size:19px !important; line-height:normal !important;
-    padding:0 1rem !important;
-}
-div.st-key-auth_card div.stButton > button p,
-div.st-key-auth_card div.stFormSubmitButton > button p {
-    margin:0 !important; line-height:normal !important; font-size:19px !important;
-}
-div.st-key-auth_card div.stButton > button[kind="primary"],
-div.st-key-auth_card div.stFormSubmitButton > button[kind="primary"] {
-    background:linear-gradient(180deg, #0E7AF0 0%, #0061D7 100%) !important; border-color:#0D70E4 !important;
-    box-shadow:0 12px 22px rgba(13,112,228,0.24) !important;
-}
-div.st-key-auth_card div.stButton > button[kind="primary"]:hover,
-div.st-key-auth_card div.stFormSubmitButton > button[kind="primary"]:hover {
-    background:linear-gradient(180deg, #0B70E0 0%, #005BC8 100%) !important; border-color:#0A66D6 !important;
-}
-.auth-inline-button-spacer { height:27px; }
-div.st-key-register_send_email div.stButton > button,
-div.st-key-register_send_phone div.stButton > button {
-    color:var(--qiyan-accent) !important; background:#E8F2FC !important; border:1px solid #9BC3E8 !important;
-    box-shadow:0 4px 10px rgba(47,111,165,0.08) !important;
-}
-div.st-key-register_send_email div.stButton > button:hover,
-div.st-key-register_send_phone div.stButton > button:hover {
-    color:#FFFFFF !important; background:var(--qiyan-accent) !important; border-color:var(--qiyan-accent) !important;
-}
-div.st-key-register_send_email div.stButton > button:active,
-div.st-key-register_send_phone div.stButton > button:active {
-    background:var(--qiyan-accent-hover) !important; border-color:var(--qiyan-accent-hover) !important;
-}
-.auth-card-footer {
-    display:flex; align-items:flex-start; gap:0.65rem; margin-top:1.7rem; padding:1.1rem 0 0;
-    color:#60778F; font-size:0.76rem; line-height:1.55; border-top:1px solid #E4ECF4;
-}
-.auth-step-title {
-    color:#142D4C; font-size:1.08rem; line-height:1.35; font-weight:760; margin:0 0 0.32rem;
-}
-.auth-step-copy {
-    color:#63778A; font-size:0.86rem; line-height:1.62; margin:0 0 1rem;
-}
-.auth-account-id {
-    margin:0.2rem 0 0.7rem; padding:0.82rem 0.92rem; border-radius:11px;
-    color:#284561; background:#F1F7FC; border:1px solid #DCE8F1; font-size:1rem; line-height:1.35;
-}
-.auth-account-id strong {
-    color:#2F6FA5; font-size:1.2rem; letter-spacing:0.02em;
-}
-.auth-shield-dot {
-    width:17px; height:17px; flex:0 0 auto; margin-top:0.12rem; border-radius:50%;
-    display:flex; align-items:center; justify-content:center; color:var(--qiyan-accent);
-    background:#FFFFFF; border:1.4px solid var(--qiyan-accent);
-    font-family:Georgia, serif; font-size:0.7rem; font-weight:700;
-}
-.stApp:has(.qiyan-dashboard-marker) {
-    background:#F3F8FF;
-}
-.block-container:has(.qiyan-dashboard-marker) {
-    max-width:none; width:100%; padding:24px 24px 24px 52px !important;
-    display:grid; grid-template-columns:minmax(0, 1fr);
-}
-[data-testid="stSidebar"]:has(.qiyan-sidebar-marker) {
-    width:328px !important; min-width:328px !important; background:#F3F8FF;
-}
-[data-testid="stSidebar"]:has(.qiyan-sidebar-marker) > div:first-child {
-    width:328px !important; background:#F3F8FF;
-}
-[data-testid="stSidebar"]:has(.qiyan-sidebar-marker) [data-testid="stSidebarContent"] {
-    margin:24px 0 24px 24px; padding:28px 24px !important; width:274px;
-    height:calc(100vh - 64px); box-sizing:border-box; overflow:visible;
-    border-radius:26px; border:1px solid rgba(180,205,235,0.7);
-    background:rgba(255,255,255,0.92);
-    box-shadow:0 18px 44px rgba(47,105,170,0.12);
-}
-.qiyan-sidebar-marker { display:none; }
-.qiyan-sidebar-user { display:flex; align-items:center; gap:14px; padding-bottom:28px; border-bottom:1px solid #E1ECF8; }
-.qiyan-sidebar-avatar { width:62px; height:62px; border-radius:50%; object-fit:cover; border:1px solid #B9D4F2; background:#F7FBFF; }
-.qiyan-sidebar-user-copy { flex:1; min-width:0; }
-.qiyan-sidebar-name { color:#071A42; font-size:22px; line-height:1.2; font-weight:800; }
-.qiyan-sidebar-role { color:#596C88; font-size:14px; margin-top:5px; line-height:1.2; }
-.qiyan-sidebar-arrow { color:#31476A; font-size:18px; line-height:1; }
-.qiyan-sidebar-nav { display:grid; gap:12px; margin:28px 0 0; }
-.qiyan-sidebar-item {
-    min-height:58px; display:flex; align-items:center; gap:16px; padding:0 14px 0 20px;
-    border-radius:13px; color:#1B2B4A !important; text-decoration:none !important;
-    font-size:18px; font-weight:650; line-height:1; border:1px solid transparent;
-}
-.qiyan-sidebar-item svg {
-    width:27px; height:27px; flex:0 0 auto; fill:none; stroke:currentColor;
-    stroke-width:1.8; stroke-linecap:round; stroke-linejoin:round;
-}
-.qiyan-sidebar-item:hover { background:#F2F7FF; color:#0B63DF !important; }
-.qiyan-sidebar-item-active {
-    color:#005FE8 !important; background:linear-gradient(180deg, #EEF6FF 0%, #E8F2FF 100%);
-    border-color:#E3EEFC; font-weight:760;
-}
-div.st-key-logout_btn div.stButton > button {
-    height:58px !important; min-height:58px !important; border-radius:13px !important;
-    color:#1F3657 !important; background:#FFFFFF !important; border:1px solid #0D65EA !important;
-    font-size:17px !important; font-weight:650 !important;
-    margin-top:32px !important;
-}
-.qiyan-dashboard-marker { display:none; }
-.qiyan-main { min-height:calc(100vh - 48px); height:calc(100vh - 48px); overflow:auto; scrollbar-width:thin; }
-.qiyan-dashboard { display:flex; flex-direction:column; gap:24px; min-width:0; }
-.qiyan-hero-card {
-    width:100%; min-height:610px; max-height:640px; box-sizing:border-box;
-    display:grid; grid-template-columns:minmax(440px, 0.95fr) minmax(500px, 1.05fr);
-    gap:52px; align-items:center; padding:48px 56px; border-radius:26px;
-    background:rgba(255,255,255,0.92); border:1px solid rgba(180,205,235,0.7);
-    box-shadow:0 18px 44px rgba(47,105,170,0.11);
-}
-.qiyan-hero-copy { min-width:0; }
-.qiyan-hero-brand { display:flex; align-items:center; gap:14px; margin-bottom:42px; min-height:42px; }
-.qiyan-hero-brand-image { max-width:230px; height:48px; object-fit:contain; object-position:left center; display:block; }
-.qiyan-hero-brand-fallback { display:flex; align-items:center; gap:14px; }
-.qiyan-molecule-mark { width:38px; height:38px; position:relative; display:inline-block; }
-.qiyan-molecule-mark::before, .qiyan-molecule-mark::after {
-    content:""; position:absolute; border-radius:50%; background:#0D73EA; box-shadow:18px -12px 0 #22A6F3, 18px 12px 0 #0D55DE, 34px 0 0 #40C6EF;
-}
-.qiyan-molecule-mark::before { width:14px; height:14px; left:2px; top:15px; }
-.qiyan-molecule-mark::after { width:3px; height:38px; left:25px; top:4px; background:#72B9F4; transform:rotate(31deg); box-shadow:none; border-radius:999px; }
-.qiyan-hero-brand-name { color:#061947; font-size:30px; line-height:1.1; font-weight:820; }
-.qiyan-hero-pill {
-    display:inline-flex; align-items:center; justify-content:center; min-height:34px; padding:0 17px;
-    border-radius:999px; color:#0567E9; background:#EEF6FF; border:1px solid #CFE2FA;
-    font-size:0; line-height:1; font-weight:720; margin-bottom:16px;
-}
-.qiyan-hero-pill::before {
-    content:"\\6570 \\636E \\5EFA \\6A21 \\4E0E \\9A8C \\8BC1 \\4E2D \\5FC3";
-    font-size:15px;
-}
-.qiyan-hero-title {
-    font-family:"STZhongsong", "华文中宋", "Songti SC", "Noto Serif SC", "Source Han Serif SC", "SimSun", serif !important;
-    color:#071942 !important; font-size:46px !important; line-height:1.06 !important;
-    font-weight:600 !important; letter-spacing:0.02em !important; margin:0 0 14px !important;
-    white-space:nowrap;
-}
-.qiyan-hero-subtitle { color:#253A5A; font-size:0; line-height:1.2; font-weight:650; margin-bottom:12px; }
-.qiyan-hero-subtitle::before {
-    content:"\\6570 \\636E \\8D28 \\63A7  \\00B7  \\591A \\6A21 \\578B \\6BD4 \\8F83  \\00B7  \\5916 \\90E8 \\9A8C \\8BC1";
-    font-size:21px;
-}
-.qiyan-hero-description { max-width:760px; color:#40536F; font-size:16.5px; line-height:1.68; }
-.qiyan-hero-description p { margin:0 0 8px; }
-.qiyan-hero-actions { display:flex; align-items:center; gap:18px; margin-top:18px; }
-.qiyan-action-button {
-    height:50px; min-width:160px; display:inline-flex; align-items:center; justify-content:center; gap:10px;
-    border-radius:12px; font-size:17px; line-height:1; font-weight:760; text-decoration:none !important;
-}
-.qiyan-action-button svg { width:20px; height:20px; fill:none; stroke:currentColor; stroke-width:2.1; stroke-linecap:round; stroke-linejoin:round; }
-.qiyan-action-primary { color:#FFFFFF !important; background:linear-gradient(180deg, #0E73F0 0%, #005CE4 100%); border:1px solid #075FE2; box-shadow:0 13px 22px rgba(0,92,228,0.2); }
-.qiyan-action-secondary { color:#005FE8 !important; background:#FFFFFF; border:1px solid #0D65EA; min-width:178px; }
-div.st-key-dashboard_home_native {
-    min-height:calc(100vh - 48px); height:calc(100vh - 48px); overflow:auto; scrollbar-width:thin;
-}
-div.st-key-dashboard_home_native > div {
-    display:flex; flex-direction:column; gap:24px;
-}
-div.st-key-dashboard_hero_card_native {
-    width:100%; min-height:610px; max-height:640px; box-sizing:border-box;
-    padding:48px 56px; border-radius:26px;
-    background:rgba(255,255,255,0.92); border:1px solid rgba(180,205,235,0.7);
-    box-shadow:0 18px 44px rgba(47,105,170,0.11);
-}
-div.st-key-dashboard_hero_card_native div[data-testid="stHorizontalBlock"] {
-    align-items:center; gap:52px;
-}
-div.st-key-dashboard_hero_card_native div.stButton > button {
-    height:50px !important; min-height:50px !important; border-radius:12px !important;
-    font-size:17px !important; line-height:1 !important; font-weight:760 !important;
-    cursor:pointer !important;
-}
-div.st-key-dashboard_hero_card_native div.stButton > button[kind="primary"] {
-    background:linear-gradient(180deg, #0E73F0 0%, #005CE4 100%) !important;
-    border-color:#075FE2 !important; color:#FFFFFF !important;
-    box-shadow:0 13px 22px rgba(0,92,228,0.2) !important;
-}
-div.st-key-dashboard_hero_card_native div.stButton > button:not([kind="primary"]) {
-    color:#005FE8 !important; background:#FFFFFF !important; border:1px solid #0D65EA !important;
-}
-div.st-key-dashboard_hero_actions {
-    margin-top:24px;
-}
-div.st-key-hero_start_modeling div.stButton > button,
-div.st-key-hero_open_guide div.stButton > button {
-    font-size:17px !important; font-weight:600 !important;
-}
-div.st-key-hero_start_modeling div.stButton > button p,
-div.st-key-hero_open_guide div.stButton > button p {
-    font-size:17px !important; font-weight:600 !important;
-}
-div.st-key-dashboard_hero_card_native div[data-testid="stImage"] img {
-    width:100%; height:550px; object-fit:cover; border-radius:25px; background:#EAF4FF;
-}
-div.st-key-onboarding_navigation_button {
-    height:0; margin:0 56px 0 auto; max-width:190px; position:relative; top:-260px; z-index:5; overflow:visible;
-}
-div.st-key-onboarding_navigation_button div.stButton > button {
-    height:48px !important; min-height:48px !important; border-radius:12px !important;
-    opacity:0 !important; cursor:pointer !important;
-}
-.qiyan-hero-visual { width:100%; height:550px; border-radius:25px; overflow:hidden; background:#EAF4FF; }
-.qiyan-hero-image { width:100%; height:100%; object-fit:cover; display:block; }
-.qiyan-onboarding-card {
-    width:100%; min-height:205px; box-sizing:border-box; display:grid;
-    grid-template-columns:0.45fr 0.38fr 0.17fr; align-items:center; gap:32px;
-    padding:24px 32px; border-radius:24px; background:rgba(255,255,255,0.92);
-    border:1px solid rgba(180,205,235,0.7); box-shadow:0 18px 44px rgba(47,105,170,0.1);
-}
-.qiyan-onboarding-image { width:100%; height:166px; border-radius:18px; object-fit:cover; display:block; }
-.qiyan-onboarding-copy h2 {
-    color:#071942 !important; font-size:28px !important; line-height:1.2 !important;
-    font-weight:820 !important; margin:0 0 24px !important;
-}
-.qiyan-onboarding-copy { transform:translateY(-8px); }
-.qiyan-onboarding-copy p { color:#40536F; font-size:17px; line-height:1.55; margin:0; }
-.qiyan-onboarding-action { justify-self:end; }
-.qiyan-onboarding-action .qiyan-action-button { min-width:190px; height:56px; }
-h1 { font-size:1.45rem !important; font-weight:760 !important; color:var(--qiyan-text); letter-spacing:0; }
-h2 { font-size:1.12rem !important; font-weight:720 !important; color:var(--qiyan-text); margin-top:0.95rem !important; }
-h3 { font-size:1rem !important; font-weight:700 !important; color:var(--qiyan-text); }
-p, li, label, span { letter-spacing:0 !important; }
-.app-shell { display:grid; gap:0.68rem; }
-.app-header, .workbench-panel, .privacy-notice, .workflow-card {
-    border:1px solid var(--qiyan-border); background:var(--qiyan-card); border-radius:var(--qiyan-radius); box-shadow:none;
-}
-.workflow-shell { margin-top:1.1rem; padding-top:0.75rem; border-top:1px solid #E1E5EA; }
-.app-header { display:flex; align-items:center; justify-content:space-between; gap:1rem; padding:0.58rem 0.72rem; }
-.brand-lockup { display:flex; align-items:center; gap:0.68rem; min-width:0; }
-.brand-mark { width:46px; height:46px; border-radius:12px; overflow:hidden; flex:0 0 auto; border:1px solid var(--qiyan-border); background:var(--qiyan-card-soft); display:flex; align-items:center; justify-content:center; }
-.brand-mark .mascot-logo { width:56px; height:56px; object-fit:cover; display:block; }
-.mascot-fallback { width:100%; min-height:46px; display:flex; align-items:center; justify-content:center; text-align:center; color:var(--qiyan-accent); font-size:0.68rem; line-height:1.2; font-weight:700; }
-.brand-name { color:var(--qiyan-text); font-size:1.08rem; line-height:1.2; font-weight:760; }
-.brand-en { color:var(--qiyan-muted); font-size:0.78rem; margin-top:0.1rem; }
-.brand-position { color:var(--qiyan-muted); font-size:0.78rem; margin-top:0.14rem; }
-.status-strip { display:flex; align-items:center; justify-content:flex-end; gap:0.7rem; flex-wrap:wrap; }
-.status-compact { display:flex; align-items:baseline; gap:0.35rem; color:var(--qiyan-muted); font-size:0.8rem; white-space:nowrap; }
-.status-compact strong { color:var(--qiyan-text); font-size:0.84rem; font-weight:700; }
-.workflow-header-actions { display:flex; align-items:center; gap:0.55rem; flex-wrap:wrap; }
-.workflow-home-link { display:inline-flex; align-items:center; justify-content:center; min-height:34px; border:1px solid #C9D3DE; border-radius:9px; color:#28465F !important; background:#FFFFFF; padding:0.28rem 0.62rem; text-decoration:none !important; font-size:0.82rem; font-weight:650; }
-.workflow-home-link:hover { border-color:#9FB0BF; color:#172638 !important; }
-.workbench-panel { padding:0.72rem 0.8rem; }
-.workbench-panel-head { display:flex; justify-content:space-between; gap:1rem; align-items:flex-start; border-bottom:1px solid #E5E9EE; padding-bottom:0.52rem; margin-bottom:0.58rem; }
-.workbench-title { color:var(--qiyan-text); font-size:1.05rem; font-weight:740; }
-.workbench-desc { color:var(--qiyan-muted); font-size:0.82rem; line-height:1.42; margin-top:0.16rem; }
-.workbench-progress { color:var(--qiyan-accent-hover); background:var(--qiyan-accent-soft); border:1px solid var(--qiyan-border); border-radius:8px; padding:0.38rem 0.55rem; font-size:0.82rem; font-weight:700; white-space:nowrap; }
-.workbench-meta { display:grid; grid-template-columns:1fr 1fr; gap:0.62rem; }
-.meta-cell { border:1px solid #E2E6EB; background:var(--qiyan-card-soft); border-radius:8px; padding:0.5rem 0.62rem; }
-.meta-label { color:var(--qiyan-muted); font-size:0.76rem; margin-bottom:0.18rem; }
-.meta-value { color:var(--qiyan-text); font-size:0.9rem; font-weight:700; }
-.privacy-notice { display:flex; gap:0.52rem; align-items:flex-start; padding:0.4rem 0.58rem; background:rgba(250,246,234,0.62); border-color:#E3DAC9; color:#5E5548; font-size:0.76rem; line-height:1.34; }
-.privacy-icon { width:1.35rem; height:1.35rem; border-radius:7px; background:#FFFFFF; border:1px solid #E3DAC9; display:flex; align-items:center; justify-content:center; color:#5E5548; font-size:0.74rem; font-weight:740; flex:0 0 auto; }
-.workflow-card { padding:0.54rem 0.68rem; }
-.workflow-head { display:flex; justify-content:space-between; gap:1rem; align-items:flex-end; margin-bottom:0.42rem; }
-.workflow-title { color:var(--qiyan-text); font-weight:720; font-size:0.9rem; }
-.workflow-meta { color:var(--qiyan-muted); font-size:0.76rem; }
-.stepper { display:flex; flex-direction:row; flex-wrap:nowrap; gap:0.36rem; margin:0.42rem 0 0.5rem 0; overflow-x:auto; overflow-y:hidden; max-width:100%; padding:0.05rem 0 0.4rem 0; }
-.step-chip { display:inline-flex; align-items:center; justify-content:center; white-space:nowrap; min-width:fit-content; height:30px; padding:0 0.62rem; border-radius:7px; border:1px solid var(--qiyan-border); background:var(--qiyan-bg); color:var(--qiyan-muted) !important; font-size:0.78rem; font-weight:620; line-height:1; text-decoration:none !important; }
-.step-chip.done { color:var(--qiyan-accent-hover) !important; background:var(--qiyan-accent-soft); }
-.step-chip.done::before { content:"✓"; font-weight:800; margin-right:0.2rem; }
-.step-chip.active { color:#FFFFFF !important; background:var(--qiyan-accent); border-color:var(--qiyan-accent); }
-.step-chip.skipped { color:var(--qiyan-muted) !important; background:#F2F3F2; }
-.step-chip.disabled { pointer-events:none; opacity:0.56; }
-.main-progress-track { width:100%; height:5px; background:#E6EAEE; border-radius:999px; overflow:hidden; }
-.main-progress-fill { height:5px; background:var(--qiyan-accent); border-radius:999px; }
-.step-section-header { margin-top:0.05rem; margin-bottom:0.85rem; padding:0.15rem 0 0.5rem 0; border-bottom:1px solid #E5E9EE; }
-.step-title { font-size:1.16rem; font-weight:720; color:var(--qiyan-text); margin-bottom:0.3rem; line-height:1.25; }
-.step-desc { font-size:0.88rem; color:var(--qiyan-muted); line-height:1.5; }
-.guide-card, .product-note, .method-tip, .compact-info { border:1px solid #E2E6EB; background:#FCFCFA; color:#334155; border-radius:8px; padding:0.48rem 0.66rem; margin:0.45rem 0 0.75rem 0; font-size:0.88rem; line-height:1.45; }
-.method-tip { background:var(--qiyan-accent-soft); border-color:#D2DCE5; }
-.chart-card-title { color:var(--qiyan-text); font-size:1rem; font-weight:740; margin-bottom:0.18rem; }
-.chart-card-copy { color:var(--qiyan-muted); font-size:0.84rem; line-height:1.45; margin-bottom:0.65rem; }
-.chart-card-note { color:var(--qiyan-muted); font-size:0.78rem; line-height:1.4; margin-top:0.4rem; }
-div[data-testid="stMetric"] { background:#FFFFFF; border:1px solid var(--qiyan-border); padding:0.72rem 0.82rem; border-radius:9px; box-shadow:none; }
-div[data-testid="stMetric"] label { color:var(--qiyan-muted) !important; font-size:0.76rem !important; }
-div[data-testid="stMetricValue"] { font-size:1.04rem !important; color:var(--qiyan-text) !important; font-weight:720 !important; }
-div[data-testid="stAlert"] { border-radius:9px !important; border-color:var(--qiyan-border) !important; padding:0.56rem 0.7rem !important; }
-div.stButton > button, div.stDownloadButton > button, div.stFormSubmitButton > button { height:42px !important; min-height:42px !important; border-radius:8px !important; border-color:#CBD4DE !important; background:#FFFFFF !important; color:var(--qiyan-text) !important; box-shadow:none !important; font-size:0.9rem !important; font-weight:620 !important; margin:0 !important; display:flex !important; align-items:center !important; justify-content:center !important; }
-div.stButton > button[kind="primary"], div.stDownloadButton > button[kind="primary"], div.stFormSubmitButton > button[kind="primary"] { background:var(--qiyan-accent) !important; border-color:var(--qiyan-accent) !important; color:#FFFFFF !important; }
-div.stButton > button[kind="primary"]:hover, div.stDownloadButton > button[kind="primary"]:hover, div.stFormSubmitButton > button[kind="primary"]:hover { background:var(--qiyan-accent-hover) !important; border-color:var(--qiyan-accent-hover) !important; }
-div[data-testid="stForm"] div.stFormSubmitButton > button,
-div.st-key-auth_card div[data-testid="stForm"] div.stFormSubmitButton > button {
-    min-height:62px !important; height:62px !important; margin-top:16px !important;
-    border-radius:12px !important; border-color:#0D70E4 !important;
-    background:linear-gradient(180deg, #0E7AF0 0%, #0061D7 100%) !important;
-    color:#FFFFFF !important; box-shadow:0 12px 22px rgba(13,112,228,0.24) !important;
-    font-size:19px !important; font-weight:760 !important;
-}
-div[data-testid="stForm"] div.stFormSubmitButton > button:hover,
-div.st-key-auth_card div[data-testid="stForm"] div.stFormSubmitButton > button:hover {
-    background:linear-gradient(180deg, #0B70E0 0%, #005BC8 100%) !important;
-    border-color:#0A66D6 !important; color:#FFFFFF !important;
-}
-div[data-testid="stForm"] div.stFormSubmitButton > button p,
-div.st-key-auth_card div[data-testid="stForm"] div.stFormSubmitButton > button p {
-    color:#FFFFFF !important; font-size:19px !important; font-weight:760 !important;
-}
-div[data-testid="stProgress"] > div > div > div > div { background-color:var(--qiyan-accent) !important; }
-input[type="checkbox"]:checked { accent-color:var(--qiyan-accent) !important; }
-@media (max-height: 780px) and (min-width: 1081px) {
-    .block-container:has(.auth-page-marker) { padding-top:0.55rem; padding-bottom:0.55rem; }
-    .auth-brand-panel { transform:translateY(-28px); }
-    .auth-brand-lockup { margin-bottom:0.72rem; }
-    .auth-logo { width:76px; height:76px; }
-    .auth-logo-img { width:80px; height:80px; }
-    .auth-name-cn { font-size:1.92rem; }
-    .auth-kicker { min-height:36px; margin-bottom:0.72rem; }
-    .auth-title { font-size:3.04rem !important; margin-bottom:0.46rem !important; }
-    .auth-description { font-size:0.92rem; line-height:1.55; margin-bottom:0.7rem; }
-    .auth-feature-grid { margin-bottom:0; }
-    .auth-feature-chip { min-height:132px; padding:0.82rem 0.62rem 0.72rem; border-radius:16px; }
-    .auth-feature-icon { width:38px; height:38px; border-radius:12px; }
-    .auth-feature-icon svg { width:24px; height:24px; }
-    .auth-feature-title { font-size:14.5px; margin-bottom:5px; }
-    .auth-feature-copy { font-size:12px; line-height:1.42; }
-    div.st-key-auth_card { min-height:680px; padding-top:34px !important; padding-bottom:30px !important; }
-    .auth-card-brand { margin-bottom:1rem; }
-    .auth-card-header { margin-bottom:20px; }
-    .auth-card-title { font-size:1.76rem; }
-    .auth-card-copy { font-size:0.84rem; line-height:1.58; }
-    div.st-key-auth_card div[data-testid="stTabs"] [data-baseweb="tab-list"] { margin-bottom:18px; }
-    div.st-key-auth_card div[data-baseweb="input"] { height:52px; min-height:52px; }
-    div.st-key-auth_card div[data-testid="stTextInput"]::before { bottom:16px; }
-    div.st-key-auth_card div.stButton > button, div.st-key-auth_card div.stFormSubmitButton > button { min-height:56px !important; height:56px !important; margin-top:12px !important; }
-    .auth-card-footer { margin-top:1rem; padding-top:0.78rem; }
-}
-@media (max-width: 1080px) {
-    .stApp:has(.auth-page-marker) { overflow:auto; }
-    .block-container:has(.auth-page-marker) { height:auto; min-height:100vh; padding:0.8rem 1rem 1.5rem !important; overflow:visible; }
-    div.st-key-auth_page_root, div.st-key-auth_page_root > div { height:auto; min-height:100vh; overflow:visible; }
-    div.st-key-auth_page_root div[data-testid="stHorizontalBlock"]:has(.auth-brand-panel) {
-        display:flex !important; width:100%; height:auto; min-height:100vh; gap:1rem;
-        padding:0; flex-direction:column; justify-content:center; transform:none;
-    }
-    div.st-key-auth_page_root div[data-testid="stHorizontalBlock"]:has(.auth-brand-panel) > div[data-testid="stColumn"] {
-        width:100% !important; flex:1 1 100% !important;
-    }
-    .auth-brand-panel { min-height:unset; padding:1.45rem 0.25rem 1.2rem; max-width:none; }
-    .auth-brand-panel { transform:none; }
-    .auth-brand-lockup { margin-bottom:1.15rem; }
-    .auth-title { font-size:clamp(2.2rem, 5.2vw, 2.8rem) !important; letter-spacing:0 !important; }
-    .auth-description { margin-bottom:1.1rem; }
-    .auth-feature-grid { grid-template-columns:repeat(2, minmax(0, 1fr)); margin-bottom:1.05rem; }
-    div.st-key-auth_card { width:100%; max-width:500px; margin:0 auto; padding:1.45rem 1.25rem 1.55rem !important; }
-    .app-header, .workbench-panel-head { flex-direction:column; align-items:flex-start; }
-    .status-strip { justify-content:flex-start; }
-    [data-testid="stSidebar"]:has(.qiyan-sidebar-marker) {
-        width:288px !important; min-width:288px !important;
-    }
-    [data-testid="stSidebar"]:has(.qiyan-sidebar-marker) > div:first-child {
-        width:288px !important;
-    }
-    [data-testid="stSidebar"]:has(.qiyan-sidebar-marker) [data-testid="stSidebarContent"] {
-        width:240px; padding:24px 18px !important;
-    }
-    .qiyan-sidebar-item { font-size:16px; gap:12px; padding-left:14px; }
-    .qiyan-hero-card { grid-template-columns:1fr; max-height:none; padding:36px; }
-    .qiyan-hero-visual { height:420px; }
-    .qiyan-onboarding-card { grid-template-columns:1fr; }
-    .qiyan-onboarding-action { justify-self:start; }
-}
-@media (max-width: 560px) {
-    .auth-feature-grid { grid-template-columns:1fr; }
-    .auth-logo { width:62px; height:62px; }
-    .auth-logo-img { width:64px; height:64px; }
-    .auth-name-cn { font-size:1.32rem; }
-    .workbench-meta { grid-template-columns:1fr; }
-    [data-testid="stSidebar"]:has(.qiyan-sidebar-marker) {
-        width:100% !important; min-width:100% !important;
-    }
-    [data-testid="stSidebar"]:has(.qiyan-sidebar-marker) [data-testid="stSidebarContent"] {
-        margin:12px; width:auto; height:auto; overflow:visible;
-    }
-    .block-container:has(.qiyan-dashboard-marker) { padding:12px !important; }
-    .qiyan-main { height:auto; min-height:auto; }
-    .qiyan-hero-card { padding:28px 22px; }
-    .qiyan-hero-title { font-size:36px !important; }
-    .qiyan-hero-actions { flex-direction:column; align-items:stretch; }
-}
-</style>
-        """,
-        unsafe_allow_html=True,
-    )
+    inject_qiyan_styles()
 
 
 def init_session_state():

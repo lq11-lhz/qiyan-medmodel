@@ -1,0 +1,124 @@
+.stApp:has(.qiyan-dashboard-marker) {
+    background:#F3F8FF;
+}
+.block-container:has(.qiyan-dashboard-marker) {
+    max-width:none; width:100%; padding:24px 24px 24px 52px !important;
+    display:grid; grid-template-columns:minmax(0, 1fr);
+}
+.qiyan-dashboard-marker { display:none; }
+.qiyan-main { min-height:calc(100vh - 48px); height:calc(100vh - 48px); overflow:auto; scrollbar-width:thin; }
+.qiyan-dashboard { display:flex; flex-direction:column; gap:24px; min-width:0; }
+.qiyan-hero-card {
+    width:100%; min-height:610px; max-height:640px; box-sizing:border-box;
+    display:grid; grid-template-columns:minmax(440px, 0.95fr) minmax(500px, 1.05fr);
+    gap:52px; align-items:center; padding:48px 56px; border-radius:26px;
+    background:rgba(255,255,255,0.92); border:1px solid rgba(180,205,235,0.7);
+    box-shadow:0 18px 44px rgba(47,105,170,0.11);
+}
+.qiyan-hero-copy { min-width:0; }
+.qiyan-hero-brand { display:flex; align-items:center; gap:14px; margin-bottom:42px; min-height:42px; }
+.qiyan-hero-brand-image { max-width:230px; height:48px; object-fit:contain; object-position:left center; display:block; }
+.qiyan-hero-brand-fallback { display:flex; align-items:center; gap:14px; }
+.qiyan-molecule-mark { width:38px; height:38px; position:relative; display:inline-block; }
+.qiyan-molecule-mark::before, .qiyan-molecule-mark::after {
+    content:""; position:absolute; border-radius:50%; background:#0D73EA; box-shadow:18px -12px 0 #22A6F3, 18px 12px 0 #0D55DE, 34px 0 0 #40C6EF;
+}
+.qiyan-molecule-mark::before { width:14px; height:14px; left:2px; top:15px; }
+.qiyan-molecule-mark::after { width:3px; height:38px; left:25px; top:4px; background:#72B9F4; transform:rotate(31deg); box-shadow:none; border-radius:999px; }
+.qiyan-hero-brand-name { color:#061947; font-size:30px; line-height:1.1; font-weight:820; }
+.qiyan-hero-pill {
+    display:inline-flex; align-items:center; justify-content:center; min-height:34px; padding:0 17px;
+    border-radius:999px; color:#0567E9; background:#EEF6FF; border:1px solid #CFE2FA;
+    font-size:0; line-height:1; font-weight:720; margin-bottom:16px;
+}
+.qiyan-hero-pill::before {
+    content:"\\6570 \\636E \\5EFA \\6A21 \\4E0E \\9A8C \\8BC1 \\4E2D \\5FC3";
+    font-size:15px;
+}
+.qiyan-hero-title {
+    font-family:"STZhongsong", "华文中宋", "Songti SC", "Noto Serif SC", "Source Han Serif SC", "SimSun", serif !important;
+    color:#071942 !important; font-size:46px !important; line-height:1.06 !important;
+    font-weight:600 !important; letter-spacing:0.02em !important; margin:0 0 14px !important;
+    white-space:nowrap;
+}
+.qiyan-hero-subtitle { color:#253A5A; font-size:0; line-height:1.2; font-weight:650; margin-bottom:12px; }
+.qiyan-hero-subtitle::before {
+    content:"\\6570 \\636E \\8D28 \\63A7  \\00B7  \\591A \\6A21 \\578B \\6BD4 \\8F83  \\00B7  \\5916 \\90E8 \\9A8C \\8BC1";
+    font-size:21px;
+}
+.qiyan-hero-description { max-width:760px; color:#40536F; font-size:16.5px; line-height:1.68; }
+.qiyan-hero-description p { margin:0 0 8px; }
+.qiyan-hero-actions { display:flex; align-items:center; gap:18px; margin-top:18px; }
+.qiyan-action-button {
+    height:50px; min-width:160px; display:inline-flex; align-items:center; justify-content:center; gap:10px;
+    border-radius:12px; font-size:17px; line-height:1; font-weight:760; text-decoration:none !important;
+}
+.qiyan-action-button svg { width:20px; height:20px; fill:none; stroke:currentColor; stroke-width:2.1; stroke-linecap:round; stroke-linejoin:round; }
+.qiyan-action-primary { color:#FFFFFF !important; background:linear-gradient(180deg, #0E73F0 0%, #005CE4 100%); border:1px solid #075FE2; box-shadow:0 13px 22px rgba(0,92,228,0.2); }
+.qiyan-action-secondary { color:#005FE8 !important; background:#FFFFFF; border:1px solid #0D65EA; min-width:178px; }
+div.st-key-dashboard_home_native {
+    min-height:calc(100vh - 48px); height:calc(100vh - 48px); overflow:auto; scrollbar-width:thin;
+}
+div.st-key-dashboard_home_native > div {
+    display:flex; flex-direction:column; gap:24px;
+}
+div.st-key-dashboard_hero_card_native {
+    width:100%; min-height:610px; max-height:640px; box-sizing:border-box;
+    padding:48px 56px; border-radius:26px;
+    background:rgba(255,255,255,0.92); border:1px solid rgba(180,205,235,0.7);
+    box-shadow:0 18px 44px rgba(47,105,170,0.11);
+}
+div.st-key-dashboard_hero_card_native div[data-testid="stHorizontalBlock"] {
+    align-items:center; gap:52px;
+}
+div.st-key-dashboard_hero_card_native div.stButton > button {
+    height:50px !important; min-height:50px !important; border-radius:12px !important;
+    font-size:17px !important; line-height:1 !important; font-weight:760 !important;
+    cursor:pointer !important;
+}
+div.st-key-dashboard_hero_card_native div.stButton > button[kind="primary"] {
+    background:linear-gradient(180deg, #0E73F0 0%, #005CE4 100%) !important;
+    border-color:#075FE2 !important; color:#FFFFFF !important;
+    box-shadow:0 13px 22px rgba(0,92,228,0.2) !important;
+}
+div.st-key-dashboard_hero_card_native div.stButton > button:not([kind="primary"]) {
+    color:#005FE8 !important; background:#FFFFFF !important; border:1px solid #0D65EA !important;
+}
+div.st-key-dashboard_hero_actions {
+    margin-top:24px;
+}
+div.st-key-hero_start_modeling div.stButton > button,
+div.st-key-hero_open_guide div.stButton > button {
+    font-size:17px !important; font-weight:600 !important;
+}
+div.st-key-hero_start_modeling div.stButton > button p,
+div.st-key-hero_open_guide div.stButton > button p {
+    font-size:17px !important; font-weight:600 !important;
+}
+div.st-key-dashboard_hero_card_native div[data-testid="stImage"] img {
+    width:100%; height:550px; object-fit:cover; border-radius:25px; background:#EAF4FF;
+}
+div.st-key-onboarding_navigation_button {
+    height:0; margin:0 56px 0 auto; max-width:190px; position:relative; top:-260px; z-index:5; overflow:visible;
+}
+div.st-key-onboarding_navigation_button div.stButton > button {
+    height:48px !important; min-height:48px !important; border-radius:12px !important;
+    opacity:0 !important; cursor:pointer !important;
+}
+.qiyan-hero-visual { width:100%; height:550px; border-radius:25px; overflow:hidden; background:#EAF4FF; }
+.qiyan-hero-image { width:100%; height:100%; object-fit:cover; display:block; }
+.qiyan-onboarding-card {
+    width:100%; min-height:205px; box-sizing:border-box; display:grid;
+    grid-template-columns:0.45fr 0.38fr 0.17fr; align-items:center; gap:32px;
+    padding:24px 32px; border-radius:24px; background:rgba(255,255,255,0.92);
+    border:1px solid rgba(180,205,235,0.7); box-shadow:0 18px 44px rgba(47,105,170,0.1);
+}
+.qiyan-onboarding-image { width:100%; height:166px; border-radius:18px; object-fit:cover; display:block; }
+.qiyan-onboarding-copy h2 {
+    color:#071942 !important; font-size:28px !important; line-height:1.2 !important;
+    font-weight:820 !important; margin:0 0 24px !important;
+}
+.qiyan-onboarding-copy { transform:translateY(-8px); }
+.qiyan-onboarding-copy p { color:#40536F; font-size:17px; line-height:1.55; margin:0; }
+.qiyan-onboarding-action { justify-self:end; }
+.qiyan-onboarding-action .qiyan-action-button { min-width:190px; height:56px; }
