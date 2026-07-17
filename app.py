@@ -2,6 +2,7 @@ import os
 import time
 import json
 import html
+import logging
 from io import BytesIO
 from pathlib import Path
 
@@ -127,6 +128,9 @@ from qiyan_ui.pages.dashboard import render_home_page as render_dashboard_home_p
 from qiyan_ui.pages.guide import render_new_user_guide as render_guide_page
 from qiyan_ui.pages.history import render_task_history_page
 from qiyan_ui.pages.model_library import render_model_library_page_ui
+
+
+logger = logging.getLogger(__name__)
 
 
 REPORT_TITLE = "启研智模｜QiYan MedModel 医学数据智能建模分析报告"
@@ -711,14 +715,21 @@ def render_feedback_page():
     linked = st.checkbox("关联当前建模任务", value=bool(current_task_id()), key="feedback_link_task")
     if st.button("提交反馈", type="primary", key="submit_feedback"):
         try:
-            platform.submit_feedback(
+            feedback_id = platform.submit_feedback(
                 current_user()["id"], feedback_type, content, contact,
                 st.session_state.get("page_mode"), current_task_id() if linked else None,
             )
+        except Exception:
+            logger.exception("Failed to submit feedback.")
+            st.error("反馈提交失败，请稍后重试。")
+            return
+
+        try:
             record_feature_use("反馈", "提交反馈", "反馈")
-            st.success("反馈已提交，管理员可在后台查看处理状态。")
-        except Exception as exc:
-            st.error(str(exc))
+        except Exception:
+            logger.warning("Failed to record feature use for feedback %s.", feedback_id, exc_info=True)
+
+        st.success("反馈已提交，管理员可在后台查看处理状态。")
 
 
 def render_admin_page():
