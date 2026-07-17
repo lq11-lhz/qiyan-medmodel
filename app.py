@@ -126,6 +126,7 @@ from qiyan_ui.styles import inject_qiyan_styles
 from qiyan_ui.pages.dashboard import render_home_page as render_dashboard_home_page
 from qiyan_ui.pages.guide import render_new_user_guide as render_guide_page
 from qiyan_ui.pages.history import render_task_history_page
+from qiyan_ui.pages.model_library import render_model_library_page_ui
 
 
 REPORT_TITLE = "启研智模｜QiYan MedModel 医学数据智能建模分析报告"
@@ -760,65 +761,21 @@ def render_admin_page():
                 st.rerun()
 
 
+def open_saved_model_external_validation(model_id):
+    st.session_state["current_step_idx"] = next((idx for idx, step in enumerate(active_steps()) if step["id"] == "external"), st.session_state.get("current_step_idx", 0))
+    st.session_state["external_model_source"] = "使用已保存模型进行外部验证"
+    st.session_state["selected_saved_model_id"] = model_id
+    navigate_to("modeling")
+
+
 def render_model_library_page():
-    user = current_user()
-    models = model_service.list_models(user_id=user.get("id"), is_admin=False)
-    st.markdown("## 我的模型库")
-    if not models:
-        st.info("暂无已保存模型。训练完成后开启保存选项，模型会出现在这里。")
-        return
-    rows = []
-    for item in models:
-        test_metrics = json.loads(item.get("test_metrics_json") or "{}")
-        features = json.loads(item.get("feature_columns_json") or "[]")
-        rows.append({
-            "模型ID": item["model_id"],
-            "模型名称": item["model_name"],
-            "模型类型": item["model_type"],
-            "训练时间": item["created_at"],
-            "训练任务ID": item.get("task_id"),
-            "训练数据": item.get("original_filename"),
-            "目标变量": item.get("target_column"),
-            "特征数": len(features),
-            "AUC": test_metrics.get("test_auc") or test_metrics.get("ROC-AUC") or test_metrics.get("AUC"),
-            "Accuracy": test_metrics.get("test_acc") or test_metrics.get("Accuracy") or test_metrics.get("ACC"),
-        })
-    render_dataframe(pd.DataFrame(rows), key="model_library_table", height=320, hide_index=True)
-    selected = st.selectbox("查看模型详情", models, format_func=lambda row: f"{row['model_id']} · {row['model_name']} · {row.get('target_column') or ''}", key="model_library_selected")
-    if selected:
-        feature_columns = json.loads(selected.get("feature_columns_json") or "[]")
-        train_metrics = json.loads(selected.get("train_metrics_json") or "{}")
-        test_metrics = json.loads(selected.get("test_metrics_json") or "{}")
-        st.markdown("### 模型详情")
-        st.json({
-            "模型ID": selected["model_id"],
-            "模型类型": selected["model_type"],
-            "训练任务ID": selected.get("task_id"),
-            "训练数据文件": selected.get("original_filename"),
-            "sheet": selected.get("selected_sheet_name"),
-            "目标变量": selected.get("target_column"),
-            "阳性标签": selected.get("positive_label"),
-            "特征数量": len(feature_columns),
-            "训练指标": train_metrics,
-            "测试指标": test_metrics,
-            "模型文件": selected.get("model_artifact_path"),
-            "metadata": selected.get("metadata_path"),
-            "创建时间": selected.get("created_at"),
-        })
-        with st.expander("查看特征列表", expanded=False):
-            st.write(feature_columns)
-        c1, c2 = st.columns(2)
-        with c1:
-            if st.button("用于外部验证", key="model_library_use_external", type="primary"):
-                st.session_state["current_step_idx"] = next((idx for idx, step in enumerate(active_steps()) if step["id"] == "external"), st.session_state.get("current_step_idx", 0))
-                st.session_state["external_model_source"] = "使用已保存模型进行外部验证"
-                st.session_state["selected_saved_model_id"] = selected["model_id"]
-                navigate_to("modeling")
-        with c2:
-            if st.button("停用模型记录", key="model_library_deactivate"):
-                model_service.deactivate_model(selected["model_id"], user_id=user.get("id"), is_admin=False)
-                st.success("模型记录已停用。")
-                st.rerun()
+    return render_model_library_page_ui(
+        current_user_func=current_user,
+        list_models_func=model_service.list_models,
+        deactivate_model_func=model_service.deactivate_model,
+        render_dataframe_func=render_dataframe,
+        open_external_validation_func=open_saved_model_external_validation,
+    )
 
 
 
