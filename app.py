@@ -810,11 +810,10 @@ def render_model_library_page():
         c1, c2 = st.columns(2)
         with c1:
             if st.button("用于外部验证", key="model_library_use_external", type="primary"):
-                st.session_state["platform_view"] = "建模工作台"
                 st.session_state["current_step_idx"] = next((idx for idx, step in enumerate(active_steps()) if step["id"] == "external"), st.session_state.get("current_step_idx", 0))
-                st.session_state["external_model_source"] = "使用已保存模型"
+                st.session_state["external_model_source"] = "使用已保存模型进行外部验证"
                 st.session_state["selected_saved_model_id"] = selected["model_id"]
-                st.rerun()
+                navigate_to("modeling")
         with c2:
             if st.button("停用模型记录", key="model_library_deactivate"):
                 model_service.deactivate_model(selected["model_id"], user_id=user.get("id"), is_admin=False)
