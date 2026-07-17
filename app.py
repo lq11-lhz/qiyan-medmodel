@@ -125,6 +125,7 @@ from qiyan_ui.config import (
 from qiyan_ui.styles import inject_qiyan_styles
 from qiyan_ui.pages.dashboard import render_home_page as render_dashboard_home_page
 from qiyan_ui.pages.guide import render_new_user_guide as render_guide_page
+from qiyan_ui.pages.history import render_task_history_page
 
 
 REPORT_TITLE = "启研智模｜QiYan MedModel 医学数据智能建模分析报告"
@@ -669,21 +670,12 @@ def render_new_user_guide():
 
 
 def render_task_history():
-    st.markdown("## 我的任务历史")
-    tasks = platform.list_tasks(current_user()["id"])
-    if not tasks:
-        st.info("尚无建模任务记录。开始一次建模后，状态和结果入口会显示在这里。")
-        return
-    columns = ["id", "task_name", "task_type", "original_filename", "selected_sheet_name", "target_column",
-               "selected_model", "status", "progress", "created_at", "duration_seconds", "report_path"]
-    render_dataframe(pd.DataFrame(tasks)[[c for c in columns if c in tasks[0]]], key="my_task_history", height=340, hide_index=True)
-    chosen = st.selectbox("查看任务事件", [task["id"] for task in tasks], format_func=lambda tid: f"任务 #{tid}")
-    events = platform.list_task_events(chosen)
-    events_df = pd.DataFrame(events)
-    if not events_df.empty:
-        timestamps = pd.to_datetime(events_df["created_at"], errors="coerce")
-        events_df["阶段耗时（秒）"] = timestamps.diff().dt.total_seconds().fillna(0).round(2)
-    render_dataframe(events_df, key="my_task_events", height=270, hide_index=True)
+    return render_task_history_page(
+        current_user_func=current_user,
+        list_tasks_func=platform.list_tasks,
+        list_task_events_func=platform.list_task_events,
+        render_dataframe_func=render_dataframe,
+    )
 
 
 def render_active_task_status():
