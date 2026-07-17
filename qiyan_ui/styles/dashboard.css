@@ -103,7 +103,8 @@ div.st-key-onboarding_navigation_button {
 }
 div.st-key-onboarding_navigation_button div.stButton > button {
     height:48px !important; min-height:48px !important; border-radius:12px !important;
-    opacity:0 !important; cursor:pointer !important;
+    color:#005FE8 !important; background:#FFFFFF !important; border:1px solid #0D65EA !important;
+    cursor:pointer !important;
 }
 .qiyan-hero-visual { width:100%; height:550px; border-radius:25px; overflow:hidden; background:#EAF4FF; }
 .qiyan-hero-image { width:100%; height:100%; object-fit:cover; display:block; }
@@ -122,3 +123,174 @@ div.st-key-onboarding_navigation_button div.stButton > button {
 .qiyan-onboarding-copy p { color:#40536F; font-size:17px; line-height:1.55; margin:0; }
 .qiyan-onboarding-action { justify-self:end; }
 .qiyan-onboarding-action .qiyan-action-button { min-width:190px; height:56px; }
+
+@media (min-width: 1366px) and (max-width: 1800px) {
+    .block-container:has(.qiyan-dashboard-marker) {
+        padding: 18px 18px 18px 30px !important;
+    }
+
+    .qiyan-main,
+    div.st-key-dashboard_home_native {
+        min-height: calc(100vh - 36px);
+        height: calc(100vh - 36px);
+    }
+
+    .qiyan-dashboard,
+    div.st-key-dashboard_home_native > div {
+        gap: 18px;
+    }
+
+    .qiyan-hero-card,
+    div.st-key-dashboard_hero_card_native {
+        min-height: 485px;
+        max-height: 510px;
+        padding: 34px 38px;
+        border-radius: 24px;
+    }
+
+    .qiyan-hero-card {
+        grid-template-columns: minmax(570px, 1.12fr) minmax(430px, 0.88fr);
+        gap: 36px;
+    }
+
+    div.st-key-dashboard_hero_card_native div[data-testid="stHorizontalBlock"] {
+        gap: 36px;
+    }
+
+    div.st-key-dashboard_hero_card_native div[data-testid="stHorizontalBlock"] > div[data-testid="stColumn"]:first-child {
+        flex: 1.12 1 0 !important;
+        width: auto !important;
+        min-width: 0 !important;
+    }
+
+    div.st-key-dashboard_hero_card_native div[data-testid="stHorizontalBlock"] > div[data-testid="stColumn"]:last-child {
+        flex: 0.88 1 0 !important;
+        width: auto !important;
+        min-width: 0 !important;
+    }
+
+    .qiyan-hero-brand {
+        min-height: 36px;
+        margin-bottom: 28px;
+    }
+
+    .qiyan-hero-brand-image {
+        max-width: 202px;
+        height: 42px;
+    }
+
+    .qiyan-molecule-mark {
+        width: 34px;
+        height: 34px;
+    }
+
+    .qiyan-hero-brand-name {
+        font-size: 26px;
+    }
+
+    .qiyan-hero-pill {
+        min-height: 30px;
+        margin-bottom: 13px;
+        padding: 0 15px;
+    }
+
+    .qiyan-hero-pill::before {
+        font-size: 13.5px;
+    }
+
+    .qiyan-hero-title {
+        margin-bottom: 11px !important;
+        font-size: 38px !important;
+        line-height: 1.05 !important;
+        letter-spacing: 0.01em !important;
+    }
+
+    .qiyan-hero-subtitle {
+        margin-bottom: 9px;
+    }
+
+    .qiyan-hero-subtitle::before {
+        font-size: 18px;
+    }
+
+    .qiyan-hero-description {
+        max-width: 650px;
+        font-size: 14.5px;
+        line-height: 1.56;
+    }
+
+    .qiyan-hero-description p {
+        margin-bottom: 6px;
+    }
+
+    div.st-key-dashboard_hero_actions {
+        margin-top: 17px;
+    }
+
+    div.st-key-dashboard_hero_card_native div.stButton > button {
+        min-height: 44px !important;
+        height: 44px !important;
+        border-radius: 11px !important;
+        font-size: 15px !important;
+    }
+
+    div.st-key-hero_start_modeling div.stButton > button,
+    div.st-key-hero_open_guide div.stButton > button,
+    div.st-key-hero_start_modeling div.stButton > button p,
+    div.st-key-hero_open_guide div.stButton > button p {
+        font-size: 15px !important;
+    }
+
+    div.st-key-dashboard_hero_card_native div[data-testid="stImage"] img,
+    .qiyan-hero-visual {
+        height: 420px;
+        border-radius: 22px;
+    }
+
+    .qiyan-onboarding-card {
+        min-height: 150px;
+        grid-template-columns: 0.42fr 0.41fr 0.17fr;
+        gap: 24px;
+        padding: 18px 26px;
+        border-radius: 22px;
+    }
+
+    .qiyan-onboarding-image {
+        height: 116px;
+        border-radius: 16px;
+    }
+
+    .qiyan-onboarding-copy {
+        margin-top: -5px;
+        transform: none;
+    }
+
+    .qiyan-onboarding-copy h2 {
+        margin-bottom: 14px !important;
+        font-size: 23px !important;
+    }
+
+    .qiyan-onboarding-copy p {
+        font-size: 14.5px;
+        line-height: 1.48;
+    }
+
+    .qiyan-onboarding-action .qiyan-action-button {
+        min-width: 168px;
+        height: 46px;
+        font-size: 15px;
+    }
+
+    div.st-key-onboarding_navigation_button {
+        top: -99px;
+        max-width: 168px;
+        margin-right: 26px;
+    }
+
+    div.st-key-onboarding_navigation_button div.stButton > button {
+        min-height: 46px !important;
+        height: 46px !important;
+        border-radius: 11px !important;
+        font-size: 15px !important;
+    }
+}

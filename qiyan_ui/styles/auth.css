@@ -242,3 +242,207 @@ div.st-key-register_send_phone div.stButton > button:active {
     background:#FFFFFF; border:1.4px solid var(--qiyan-accent);
     font-family:Georgia, serif; font-size:0.7rem; font-weight:700;
 }
+
+@media (min-width: 1366px) and (max-width: 1800px) {
+    div.st-key-auth_page_root div[data-testid="stHorizontalBlock"]:has(.auth-brand-panel) {
+        grid-template-columns: 600px 88px 520px;
+        width: min(calc(100vw - 64px), 1360px);
+    }
+
+    .auth-brand-panel {
+        max-width: 600px;
+    }
+
+    .auth-brand-lockup {
+        gap: 0.88rem;
+        margin-bottom: 0.72rem;
+    }
+
+    .auth-logo {
+        width: 70px;
+        height: 70px;
+        border-radius: 18px;
+    }
+
+    .auth-logo-img {
+        width: 74px;
+        height: 74px;
+    }
+
+    .auth-name-cn {
+        font-size: 1.76rem;
+    }
+
+    .auth-name-en {
+        margin-top: 0.24rem;
+        font-size: 0.88rem;
+    }
+
+    .auth-kicker {
+        min-width: 190px;
+        min-height: 34px;
+        padding: 0.3rem 0.88rem;
+        margin-bottom: 0.7rem;
+        font-size: 0.82rem;
+    }
+
+    .auth-title {
+        max-width: 600px;
+        margin-bottom: 0.5rem !important;
+        font-size: clamp(2.9rem, 3.15vw, 3.5rem) !important;
+        line-height: 1.08 !important;
+    }
+
+    .auth-description {
+        max-width: 570px;
+        margin-bottom: 0.9rem;
+        font-size: 0.9rem;
+        line-height: 1.56;
+    }
+
+    .auth-feature-grid {
+        max-width: 600px;
+        gap: 14px;
+    }
+
+    .auth-feature-chip {
+        min-height: 138px;
+        padding: 17px 12px 15px;
+        border-radius: 16px;
+    }
+
+    .auth-feature-icon {
+        width: 41px;
+        height: 41px;
+        margin-bottom: 11px;
+        border-radius: 12px;
+    }
+
+    .auth-feature-icon svg {
+        width: 25px;
+        height: 25px;
+    }
+
+    .auth-feature-title {
+        margin-bottom: 5px;
+        font-size: 14.5px;
+    }
+
+    .auth-feature-copy {
+        font-size: 12px;
+        line-height: 1.44;
+    }
+
+    div.st-key-auth_card {
+        width: 520px;
+        min-height: 650px;
+        max-height: calc(100vh - 56px);
+        padding: 38px 48px 32px !important;
+        border-radius: 25px;
+    }
+
+    .auth-card-header {
+        margin-bottom: 20px;
+    }
+
+    .auth-card-brand {
+        gap: 0.76rem;
+        margin-bottom: 20px;
+    }
+
+    .auth-card-logo {
+        width: 52px;
+        height: 52px;
+        border-radius: 14px;
+    }
+
+    .auth-card-logo-img {
+        width: 56px;
+        height: 56px;
+    }
+
+    .auth-card-overline {
+        font-size: 1rem;
+    }
+
+    .auth-card-brand-en {
+        font-size: 0.68rem;
+    }
+
+    .auth-card-title {
+        margin-bottom: 0.62rem;
+        font-size: 1.78rem;
+        line-height: 1.22;
+    }
+
+    .auth-card-copy {
+        font-size: 0.84rem;
+        line-height: 1.62;
+    }
+
+    div.st-key-auth_card div[data-testid="stTabs"] [data-baseweb="tab-list"] {
+        height: 48px;
+        margin-bottom: 20px;
+        padding: 4px;
+    }
+
+    div.st-key-auth_card div[data-testid="stTabs"] button[role="tab"] {
+        height: 40px;
+        min-height: 40px;
+        font-size: 15px;
+    }
+
+    div.st-key-auth_card div[data-testid="stTabs"] button[role="tab"] p {
+        font-size: 15px !important;
+    }
+
+    div.st-key-auth_card label {
+        font-size: 14px !important;
+    }
+
+    div.st-key-auth_card div[data-baseweb="input"] {
+        height: 54px;
+        min-height: 54px;
+    }
+
+    div.st-key-auth_card div[data-testid="stTextInput"]::before {
+        left: 16px;
+        bottom: 17px;
+        width: 19px;
+        height: 19px;
+    }
+
+    div.st-key-auth_card input {
+        padding-left: 46px !important;
+        font-size: 15px !important;
+    }
+
+    div.st-key-auth_card input::placeholder {
+        font-size: 15px !important;
+    }
+
+    [data-testid="stAppViewContainer"] div.st-key-auth_card div.stButton > button,
+    [data-testid="stAppViewContainer"] div.st-key-auth_card div[data-testid="stForm"] div.stFormSubmitButton > button {
+        min-height: 56px !important;
+        height: 56px !important;
+        margin-top: 13px !important;
+        font-size: 17px !important;
+    }
+
+    [data-testid="stAppViewContainer"] div.st-key-auth_card div.stButton > button p,
+    [data-testid="stAppViewContainer"] div.st-key-auth_card div[data-testid="stForm"] div.stFormSubmitButton > button p {
+        font-size: 17px !important;
+    }
+
+    .auth-inline-button-spacer {
+        height: 23px;
+    }
+
+    .auth-card-footer {
+        gap: 0.58rem;
+        margin-top: 1.2rem;
+        padding-top: 0.85rem;
+        font-size: 0.72rem;
+        line-height: 1.48;
+    }
+}
