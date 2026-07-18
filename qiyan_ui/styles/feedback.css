@@ -1,0 +1,305 @@
+.stApp:has(.qiyan-feedback-page-marker) {
+    background:
+        radial-gradient(circle at 81% 6%, rgba(219, 236, 255, 0.72), transparent 34%),
+        linear-gradient(135deg, #f6fbff 0%, #eef6ff 58%, #f8fbff 100%);
+}
+
+.block-container:has(.qiyan-feedback-page-marker) {
+    width: 100%;
+    max-width: none;
+    padding: 16px 24px 24px 52px !important;
+}
+
+.block-container:has(.qiyan-feedback-page-marker) .qiyan-feedback-page-marker {
+    display: none;
+}
+
+.block-container:has(.qiyan-feedback-page-marker) .qiyan-feedback-header {
+    padding: 3px 2px 20px;
+}
+
+.block-container:has(.qiyan-feedback-page-marker) .qiyan-feedback-kicker {
+    display: inline-flex;
+    align-items: center;
+    width: fit-content;
+    min-height: 31px;
+    padding: 0 15px;
+    border: 1px solid #c9dff8;
+    border-radius: 999px;
+    color: #0567e9;
+    background: #ffffff;
+    font-size: 14px;
+    font-weight: 720;
+    line-height: 1;
+}
+
+.block-container:has(.qiyan-feedback-page-marker) .qiyan-feedback-header h1 {
+    margin: 23px 0 12px;
+    color: #071942;
+    font-family: "STZhongsong", "华文中宋", "Songti SC", "Noto Serif SC", "Source Han Serif SC", "SimSun", serif;
+    font-size: 42px;
+    font-weight: 650;
+    line-height: 1.08;
+}
+
+.block-container:has(.qiyan-feedback-page-marker) .qiyan-feedback-header p {
+    margin: 0;
+    color: #526682;
+    font-size: 15.5px;
+    line-height: 1.55;
+}
+
+.block-container:has(.qiyan-feedback-page-marker) .st-key-feedback_main_panel {
+    box-sizing: border-box;
+    width: 100%;
+    padding: 25px 34px 21px;
+    border: 1px solid rgba(174, 203, 235, 0.78);
+    border-radius: 24px;
+    background: rgba(255, 255, 255, 0.97);
+    box-shadow: 0 16px 40px rgba(47, 105, 170, 0.09);
+}
+
+.block-container:has(.qiyan-feedback-page-marker) .st-key-feedback_main_panel > div {
+    gap: 15px;
+}
+
+.block-container:has(.qiyan-feedback-page-marker) .qiyan-feedback-panel-heading {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 30px;
+}
+
+.block-container:has(.qiyan-feedback-page-marker) .qiyan-feedback-panel-title h2 {
+    margin: 0 0 5px;
+    color: #102a4b;
+    font-size: 22px;
+    font-weight: 800;
+    line-height: 1.25;
+}
+
+.block-container:has(.qiyan-feedback-page-marker) .qiyan-feedback-panel-title p,
+.block-container:has(.qiyan-feedback-page-marker) .qiyan-feedback-privacy-note p,
+.block-container:has(.qiyan-feedback-page-marker) .qiyan-feedback-submit-note p {
+    margin: 0;
+}
+
+.block-container:has(.qiyan-feedback-page-marker) .qiyan-feedback-panel-title p {
+    color: #61738d;
+    font-size: 14px;
+    line-height: 1.45;
+}
+
+.block-container:has(.qiyan-feedback-page-marker) .qiyan-feedback-privacy-note,
+.block-container:has(.qiyan-feedback-page-marker) .qiyan-feedback-submit-note {
+    display: flex;
+    align-items: center;
+    gap: 9px;
+}
+
+.block-container:has(.qiyan-feedback-page-marker) .qiyan-feedback-privacy-note {
+    justify-content: flex-end;
+    max-width: 430px;
+    color: #687d99;
+    font-size: 13.5px;
+    line-height: 1.45;
+    text-align: right;
+}
+
+.block-container:has(.qiyan-feedback-page-marker) .qiyan-feedback-privacy-note > span,
+.block-container:has(.qiyan-feedback-page-marker) .qiyan-feedback-submit-note > span {
+    display: inline-flex;
+    flex: 0 0 auto;
+    align-items: center;
+    justify-content: center;
+    box-sizing: border-box;
+    width: 19px;
+    height: 19px;
+    border: 2px solid #1475ed;
+    border-radius: 50%;
+    color: #1475ed;
+    font-size: 11px;
+    font-weight: 800;
+    line-height: 1;
+}
+
+.block-container:has(.qiyan-feedback-page-marker) .st-key-feedback_main_panel div[data-testid="stColumn"] {
+    min-width: 0;
+}
+
+.block-container:has(.qiyan-feedback-page-marker) .st-key-feedback_type div[data-testid="stWidgetLabel"] p,
+.block-container:has(.qiyan-feedback-page-marker) .st-key-feedback_contact div[data-testid="stWidgetLabel"] p,
+.block-container:has(.qiyan-feedback-page-marker) .st-key-feedback_content div[data-testid="stWidgetLabel"] p {
+    color: #142d50;
+    font-size: 14px;
+    font-weight: 720;
+}
+
+.block-container:has(.qiyan-feedback-page-marker) .st-key-feedback_type div[data-testid="stWidgetLabel"] p::after,
+.block-container:has(.qiyan-feedback-page-marker) .st-key-feedback_content div[data-testid="stWidgetLabel"] p::after {
+    margin-left: 5px;
+    color: #e5484d;
+    content: "*";
+}
+
+.block-container:has(.qiyan-feedback-page-marker) .st-key-feedback_type div[data-baseweb="select"] > div,
+.block-container:has(.qiyan-feedback-page-marker) .st-key-feedback_contact div[data-baseweb="input"] {
+    min-height: 47px;
+    border-color: #c9dcf1;
+    border-radius: 13px;
+    background: #ffffff;
+    box-shadow: none;
+}
+
+.block-container:has(.qiyan-feedback-page-marker) .st-key-feedback_type div[data-baseweb="select"] > div:focus-within,
+.block-container:has(.qiyan-feedback-page-marker) .st-key-feedback_contact div[data-baseweb="input"]:focus-within,
+.block-container:has(.qiyan-feedback-page-marker) .st-key-feedback_content textarea:focus {
+    border-color: #5b9cf3 !important;
+    outline: none;
+    box-shadow: 0 0 0 3px rgba(45, 125, 235, 0.1) !important;
+}
+
+.block-container:has(.qiyan-feedback-page-marker) .st-key-feedback_contact input,
+.block-container:has(.qiyan-feedback-page-marker) .st-key-feedback_content textarea {
+    color: #263f60;
+    font-size: 14px;
+}
+
+.block-container:has(.qiyan-feedback-page-marker) .st-key-feedback_content textarea {
+    box-sizing: border-box;
+    border: 1px solid #cbdcf1 !important;
+    border-radius: 14px;
+    background: rgba(255, 255, 255, 0.94) !important;
+    line-height: 1.55;
+    outline: none;
+    box-shadow: none;
+    transition: border-color 120ms ease, box-shadow 120ms ease;
+}
+
+.block-container:has(.qiyan-feedback-page-marker) .st-key-feedback_content textarea:hover {
+    border-color: #a9c7e8 !important;
+}
+
+.block-container:has(.qiyan-feedback-page-marker) .st-key-feedback_contact input::placeholder,
+.block-container:has(.qiyan-feedback-page-marker) .st-key-feedback_content textarea::placeholder {
+    color: #8799b1;
+}
+
+.block-container:has(.qiyan-feedback-page-marker) .st-key-feedback_task_link_row {
+    box-sizing: border-box;
+    min-height: 78px;
+    padding: 14px 22px;
+    border: 1px solid #cfe2f7;
+    border-radius: 16px;
+    background: linear-gradient(100deg, #edf6ff 0%, #f5f9ff 100%);
+}
+
+.block-container:has(.qiyan-feedback-page-marker) .st-key-feedback_task_link_row > div {
+    display: grid;
+    grid-template-columns: minmax(230px, auto) 1fr;
+    align-items: center;
+    column-gap: 18px;
+    row-gap: 3px;
+}
+
+.block-container:has(.qiyan-feedback-page-marker) .st-key-feedback_link_task label {
+    margin: 0;
+}
+
+.block-container:has(.qiyan-feedback-page-marker) .st-key-feedback_link_task p {
+    color: #183251;
+    font-size: 15px;
+    font-weight: 760;
+}
+
+.block-container:has(.qiyan-feedback-page-marker) .qiyan-feedback-task-note {
+    margin: 0;
+    color: #6b7e96;
+    font-size: 12.5px;
+    line-height: 1.4;
+}
+
+.block-container:has(.qiyan-feedback-page-marker) .qiyan-feedback-divider {
+    height: 1px;
+    margin-top: 1px;
+    background: #d9e7f5;
+}
+
+.block-container:has(.qiyan-feedback-page-marker) .qiyan-feedback-submit-note {
+    color: #687d97;
+    font-size: 13.5px;
+    line-height: 1.45;
+}
+
+.block-container:has(.qiyan-feedback-page-marker) .st-key-submit_feedback {
+    width: 100%;
+    max-width: 190px;
+    margin-left: auto;
+}
+
+.block-container:has(.qiyan-feedback-page-marker) .st-key-submit_feedback button {
+    min-height: 49px;
+    border: 1px solid #075fe2 !important;
+    border-radius: 13px;
+    background: linear-gradient(180deg, #0e73f0 0%, #005ce4 100%) !important;
+    box-shadow: 0 13px 22px rgba(0, 92, 228, 0.2) !important;
+    color: #ffffff !important;
+    font-size: 16px;
+    font-weight: 760;
+    outline: none;
+    transition: background 140ms ease, border-color 140ms ease, box-shadow 140ms ease;
+}
+
+.block-container:has(.qiyan-feedback-page-marker) .st-key-submit_feedback button:hover {
+    border-color: #0a66d6 !important;
+    background: linear-gradient(180deg, #0b70e0 0%, #005bc8 100%) !important;
+    box-shadow: 0 11px 20px rgba(0, 92, 228, 0.22) !important;
+    color: #ffffff !important;
+}
+
+.block-container:has(.qiyan-feedback-page-marker) .st-key-submit_feedback button:active {
+    border-color: #075bc5 !important;
+    background: #005bc8 !important;
+    box-shadow: 0 6px 14px rgba(0, 92, 228, 0.2) !important;
+}
+
+.block-container:has(.qiyan-feedback-page-marker) .st-key-submit_feedback button:focus-visible {
+    border-color: #075fe2 !important;
+    outline: none;
+    box-shadow: 0 0 0 3px rgba(45, 125, 235, 0.16), 0 10px 20px rgba(0, 92, 228, 0.18) !important;
+}
+
+.block-container:has(.qiyan-feedback-page-marker) .st-key-feedback_main_panel div[data-testid="stAlert"] {
+    padding: 10px 14px;
+    border-radius: 12px;
+    font-size: 13.5px;
+}
+
+@media (max-width: 900px) {
+    .block-container:has(.qiyan-feedback-page-marker) {
+        padding: 14px 18px 30px !important;
+    }
+
+    .block-container:has(.qiyan-feedback-page-marker) .qiyan-feedback-panel-heading {
+        align-items: flex-start;
+        flex-direction: column;
+        gap: 12px;
+    }
+
+    .block-container:has(.qiyan-feedback-page-marker) .qiyan-feedback-privacy-note {
+        justify-content: flex-start;
+        max-width: none;
+        text-align: left;
+    }
+
+    .block-container:has(.qiyan-feedback-page-marker) .st-key-feedback_main_panel {
+        padding: 23px 21px;
+    }
+
+    .block-container:has(.qiyan-feedback-page-marker) .st-key-feedback_task_link_row > div {
+        display: flex;
+        align-items: flex-start;
+        flex-direction: column;
+        gap: 4px;
+    }
+}

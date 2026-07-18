@@ -13,6 +13,7 @@ _STYLE_FILES = (
     "guide.css",
     "workflow.css",
     "history.css",
+    "feedback.css",
 )
 
 
