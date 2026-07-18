@@ -28,7 +28,21 @@ div.st-key-history_page > div {
     padding: 8px 10px 2px;
 }
 
-.qiyan-history-kicker,
+.qiyan-history-kicker {
+    display: inline-flex;
+    align-items: center;
+    width: fit-content;
+    min-height: 31px;
+    padding: 0 15px;
+    border: 1px solid #c9dff8;
+    border-radius: 999px;
+    color: #0567e9;
+    background: #ffffff;
+    font-size: 14px;
+    font-weight: 720;
+    line-height: 1;
+}
+
 .qiyan-history-eyebrow {
     color: #0870e8;
     font-size: 13px;
@@ -37,7 +51,7 @@ div.st-key-history_page > div {
 }
 
 .qiyan-history-header h1 {
-    margin: 9px 0 8px !important;
+    margin: 8px 0 4px !important;
     color: #071942 !important;
     font-family: "STZhongsong", "华文中宋", "Songti SC", "Noto Serif SC", "Source Han Serif SC", "SimSun", serif !important;
     font-size: 38px !important;
