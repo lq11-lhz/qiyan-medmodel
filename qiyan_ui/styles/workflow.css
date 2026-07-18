@@ -8,6 +8,9 @@ p, li, label, span { letter-spacing:0 !important; }
 }
 .workflow-shell { margin-top:1.1rem; padding-top:0.75rem; border-top:1px solid #E1E5EA; }
 .app-header { display:flex; align-items:center; justify-content:space-between; gap:1rem; padding:0.58rem 0.72rem; }
+div.st-key-qiyan_workflow_header { border:1px solid var(--qiyan-border); background:var(--qiyan-card); border-radius:var(--qiyan-radius); box-shadow:none; padding:0.58rem 0.72rem; }
+div.st-key-qiyan_workflow_header div[data-testid="stHorizontalBlock"] { align-items:center; }
+div.st-key-qiyan_workflow_header div.st-key-workflow_return_home div.stButton > button { min-height:34px !important; height:34px !important; white-space:nowrap; }
 .brand-lockup { display:flex; align-items:center; gap:0.68rem; min-width:0; }
 .brand-mark { width:46px; height:46px; border-radius:12px; overflow:hidden; flex:0 0 auto; border:1px solid var(--qiyan-border); background:var(--qiyan-card-soft); display:flex; align-items:center; justify-content:center; }
 .brand-mark .mascot-logo { width:56px; height:56px; object-fit:cover; display:block; }

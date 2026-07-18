@@ -129,6 +129,7 @@ from qiyan_ui.pages.feedback import render_feedback_page_ui
 from qiyan_ui.pages.guide import render_new_user_guide as render_guide_page
 from qiyan_ui.pages.history import render_task_history_page
 from qiyan_ui.pages.model_library import render_model_library_page_ui
+from qiyan_ui.pages.workflow import render_workflow_shell
 
 
 logger = logging.getLogger(__name__)
@@ -3538,33 +3539,6 @@ def jump_to_step(idx):
     go_to_step(idx)
 
 
-def render_stepper():
-    steps = active_steps()
-    chips = ['<div class="stepper">']
-    for idx, step in enumerate(steps):
-        prefix = f"{idx + 1}"
-        state_class = ""
-        if idx == st.session_state["current_step_idx"]:
-            state_class = " active"
-        elif step["id"] in st.session_state["completed_steps"]:
-            state_class = " done"
-        elif step["id"] in st.session_state["skipped_steps"]:
-            state_class = " skipped"
-        can_go, _ = can_jump_to(idx)
-        disabled_class = "" if can_go else " disabled"
-        chips.append(f'<span class="step-chip{state_class}{disabled_class}">{prefix} {step_short_label(step)}</span>')
-    chips.append("</div>")
-    st.markdown("\n".join(chips), unsafe_allow_html=True)
-    step_cols = st.columns(min(len(steps), 6))
-    for idx, step in enumerate(steps):
-        can_go, _ = can_jump_to(idx)
-        if not can_go or idx == st.session_state["current_step_idx"]:
-            continue
-        with step_cols[idx % len(step_cols)]:
-            if st.button(step_short_label(step), key=f"step_nav_{idx}", use_container_width=True):
-                go_to_step(idx, validate_prior=False)
-
-
 def render_main_progress_bar():
     steps = active_steps()
     if not steps:
@@ -3713,39 +3687,6 @@ def render_step_help_and_tip(step_id):
         st.markdown(f'<div class="method-tip">{tip}</div>', unsafe_allow_html=True)
 
 
-def render_step_footer(
-    show_prev=True,
-    show_save=True,
-    show_next=True,
-    show_restart=True,
-    next_disabled=False,
-):
-    is_first = st.session_state["current_step_idx"] == 0
-    is_last = st.session_state["current_step_idx"] == len(active_steps()) - 1
-    try:
-        action_container = st.container(border=True)
-    except TypeError:
-        action_container = st.container()
-    with action_container:
-        col1, col2, col3, col4, _ = st.columns([1, 1, 1, 1.12, 1.6], gap="small")
-        with col1:
-            if st.button("上一步", key="action_prev", disabled=(not show_prev) or is_first, use_container_width=True):
-                go_prev()
-        with col2:
-            if st.button("保存并继续", key="action_save", disabled=not show_save, use_container_width=True):
-                go_next()
-        with col3:
-            if st.button("下一步", key="action_next", disabled=(not show_next) or next_disabled or is_last, type="primary", use_container_width=True):
-                go_next()
-        with col4:
-            if st.button("重新开始分析", key="action_reset", disabled=not show_restart, use_container_width=True):
-                reset_analysis()
-
-
-def render_bottom_navigation():
-    render_step_footer()
-
-
 def calculate_total_tasks(enable_cv=False, cv_folds=3, enable_model_compare=False, compare_model_names=None, compare_feature_selection_methods=None, top_k_list=None, selected_model_names=None):
     total_tasks = max(len(selected_model_names or []), 1)
     if enable_cv:
@@ -3777,50 +3718,44 @@ def render_home_page():
     return render_dashboard_home_page(navigate_to)
 
 
-def render_header():
+def render_workflow_page():
+    steps = active_steps()
+    current_step_idx = normalize_current_step_idx(steps)
+    completed_steps = st.session_state["completed_steps"]
+    skipped_steps = st.session_state["skipped_steps"]
+    step_can_jump = [can_jump_to(idx)[0] for idx in range(len(steps))]
+    step_labels = [step_short_label(step) for step in steps]
     data_status = "数据已上传" if st.session_state["raw_df"] is not None else "未上传"
     model_status = "已训练" if st.session_state.get("training_completed") else "未训练"
     report_status = "已完成" if st.session_state.get("word_report_path") or st.session_state.get("excel_report_path") else "未完成"
-    status_strip = (
-        f'<div class="status-compact"><span>数据</span><strong>{data_status}</strong></div>'
-        f'<div class="status-compact"><span>模型</span><strong>{model_status}</strong></div>'
-        f'<div class="status-compact"><span>报告</span><strong>{report_status}</strong></div>'
-    )
-    st.markdown(
-        f"""
-<div class="app-header">
-  <div class="brand-lockup">
-    <div class="brand-mark">{mascot_img_html("mascot-logo")}</div>
-    <div>
-      <div class="brand-name">{APP_NAME}</div>
-      <div class="brand-en">{APP_ENGLISH_NAME}</div>
-    </div>
-  </div>
-  <div class="workflow-header-actions">
-    <div class="status-strip">{status_strip}</div>
-    <span class="workflow-home-link">返回首页</span>
-  </div>
-</div>
-        """,
-        unsafe_allow_html=True,
-    )
-
-
-def render_workflow_page():
-    render_header()
-    if st.button("返回首页", key="workflow_return_home"):
-        navigate_to("dashboard")
-    render_active_task_status()
-    render_stepper()
     step_id = current_step()["id"]
-    if step_id in {"upload", "omics_upload"}:
-        render_privacy_notice()
-    try:
-        with st.container(border=True):
-            render_current_step_safely(lambda: render_current_step_page(step_id))
-    except TypeError:
-        render_current_step_safely(lambda: render_current_step_page(step_id))
-    render_bottom_navigation()
+    render_workflow_shell(
+        brand_logo_html=mascot_img_html("mascot-logo"),
+        brand_name=APP_NAME,
+        brand_english_name=APP_ENGLISH_NAME,
+        data_status=data_status,
+        model_status=model_status,
+        report_status=report_status,
+        steps=steps,
+        current_step_idx=current_step_idx,
+        completed_steps=completed_steps,
+        skipped_steps=skipped_steps,
+        step_can_jump=step_can_jump,
+        step_labels=step_labels,
+        on_return_home=lambda: navigate_to("dashboard"),
+        on_step_click=lambda idx: go_to_step(idx, validate_prior=False),
+        render_active_task_status_func=render_active_task_status,
+        render_privacy_notice_func=render_privacy_notice if step_id in {"upload", "omics_upload"} else None,
+        render_current_step_func=lambda: render_current_step_safely(lambda: render_current_step_page(step_id)),
+        on_prev=go_prev,
+        on_save=go_next,
+        on_next=go_next,
+        on_reset=reset_analysis,
+        prev_disabled=current_step_idx == 0,
+        save_disabled=False,
+        next_disabled=current_step_idx == len(steps) - 1,
+        reset_disabled=False,
+    )
 
 
 def render_current_task_card():
