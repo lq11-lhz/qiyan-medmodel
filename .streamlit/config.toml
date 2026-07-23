@@ -3,3 +3,6 @@ primaryColor = "#2F6FA5"
 backgroundColor = "#FFFFFF"
 secondaryBackgroundColor = "#F8FAFC"
 textColor = "#0F172A"
+
+[server]
+fileWatcherType = "none"
