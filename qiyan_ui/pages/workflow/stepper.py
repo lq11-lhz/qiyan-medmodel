@@ -14,26 +14,36 @@ def render_workflow_stepper(
     on_step_click,
 ):
     """Render dynamic step states and the existing Streamlit step buttons."""
-    chips = ['<div class="stepper">']
+    step_states = []
     for idx, step in enumerate(steps):
-        state_class = ""
         if idx == current_step_idx:
-            state_class = " active"
+            state = "active"
         elif step["id"] in completed_steps:
-            state_class = " done"
+            state = "done"
         elif step["id"] in skipped_steps:
-            state_class = " skipped"
-        disabled_class = "" if step_can_jump[idx] else " disabled"
-        chips.append(
-            f'<span class="step-chip{state_class}{disabled_class}">{idx + 1} {step_labels[idx]}</span>'
-        )
-    chips.append("</div>")
-    st.markdown("\n".join(chips), unsafe_allow_html=True)
+            state = "skipped"
+        else:
+            state = "pending"
+        if not step_can_jump[idx] and idx != current_step_idx:
+            state = f"{state}_disabled"
+        step_states.append(state)
 
-    step_cols = st.columns(min(len(steps), 6))
-    for idx, _step in enumerate(steps):
-        if not step_can_jump[idx] or idx == current_step_idx:
-            continue
-        with step_cols[idx % len(step_cols)]:
-            if st.button(step_labels[idx], key=f"step_nav_{idx}", use_container_width=True):
-                on_step_click(idx)
+    with st.container(key="qiyan_workflow_stepper"):
+        track_key = "qiyan_workflow_step_track_short" if len(steps) <= 7 else "qiyan_workflow_step_track_long"
+        with st.container(key=track_key):
+            step_cols = st.columns(len(steps), gap="small")
+            for step_idx, step_col in enumerate(step_cols):
+                state = step_states[step_idx]
+                with step_col:
+                    with st.container(key=f"qiyan_workflow_step_node_{state}_{step_idx}"):
+                        st.markdown(
+                            f'<span class="workflow-step-index">{step_idx + 1:02d}</span>',
+                            unsafe_allow_html=True,
+                        )
+                        if st.button(
+                            step_labels[step_idx],
+                            key=f"step_nav_{step_idx}",
+                            disabled=(step_idx == current_step_idx) or (not step_can_jump[step_idx]),
+                            use_container_width=True,
+                        ):
+                            on_step_click(step_idx)

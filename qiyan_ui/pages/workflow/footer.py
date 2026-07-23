@@ -20,11 +20,11 @@ def render_workflow_footer(
 ):
     """Render the existing four workflow actions with injected callbacks."""
     try:
-        action_container = st.container(border=True)
+        action_container = st.container(border=False, key="qiyan_workflow_footer")
     except TypeError:
         action_container = st.container()
     with action_container:
-        col1, col2, col3, col4, _ = st.columns([1, 1, 1, 1.12, 1.6], gap="small")
+        col1, col2, col3, col4 = st.columns([1.0, 1.0, 1.0, 1.0], gap="medium")
         with col1:
             if st.button("上一步", key="action_prev", disabled=(not show_prev) or prev_disabled, use_container_width=True):
                 on_prev()

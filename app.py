@@ -8020,6 +8020,7 @@ def render_current_step_page(step_id):
 
 
 def main():
+    print("=== MAIN START ===")
     platform.initialize_database()
     job_service.init_jobs_db()
     inject_css()
@@ -8041,7 +8042,9 @@ def main():
     if st.session_state.get("page_mode") == "home":
         render_home_page()
         return
+    print("=== BEFORE WORKFLOW ===")
     render_workflow_page()
+    print("=== AFTER WORKFLOW ===")
 
 
 if __name__ == "__main__":
