@@ -49,10 +49,12 @@ def _load_training_payload(training_job: dict[str, Any]) -> tuple[dict[str, Any]
     return summary, bundle
 
 
-def _load_external_payload(external_job_id: str | None) -> tuple[dict[str, Any], pd.DataFrame | None]:
+def _load_external_payload(
+    external_job_id: str | None, user_id: int
+) -> tuple[dict[str, Any], pd.DataFrame | None]:
     if not external_job_id:
         return {}, None
-    external_job = job_service.get_job(external_job_id)
+    external_job = job_service.get_job_for_user(external_job_id, user_id)
     if not external_job or external_job.get("status") != "success":
         return {}, None
     summary = _read_json(external_job.get("result_json_path"))
@@ -64,15 +66,16 @@ def generate_full_report_for_job(report_job: dict[str, Any]) -> dict[str, Any]:
     ensure_docx_available()
     config = report_job.get("config") or {}
     training_job_id = config.get("training_job_id")
-    if not training_job_id and config.get("source_result_json_path"):
-        source = _read_json(config.get("source_result_json_path"))
-        training_job_id = source.get("job_id")
     if not training_job_id:
-        raise ValueError("report_generation job requires training_job_id or source_result_json_path.")
+        raise ValueError("report_generation job requires training_job_id.")
 
-    training_job = job_service.get_job(training_job_id)
+    user_id = int(report_job["user_id"])
+    training_job = job_service.get_job_for_user(training_job_id, user_id)
     if not training_job or training_job.get("status") != "success":
         raise ValueError("Referenced training job is not successful or cannot be found.")
+    source_result_path = config.get("source_result_json_path")
+    if source_result_path and source_result_path != training_job.get("result_json_path"):
+        raise ValueError("Referenced training result does not belong to the report owner.")
 
     training_summary, bundle = _load_training_payload(training_job)
     result = bundle.get("result") or {}
@@ -84,7 +87,9 @@ def generate_full_report_for_job(report_job: dict[str, Any]) -> dict[str, Any]:
     feature_importance_df = best_artifact.get("feature_importance_df")
     if feature_importance_df is None:
         feature_importance_df = result.get("feature_importance_df")
-    external_summary, external_predictions_df = _load_external_payload(config.get("external_validation_job_id"))
+    external_summary, external_predictions_df = _load_external_payload(
+        config.get("external_validation_job_id"), user_id
+    )
     external_metrics = external_summary.get("metrics") if external_summary else None
 
     output_dir = Path(report_job["output_dir"])

@@ -58,12 +58,24 @@ def init_jobs_db() -> None:
                 created_at TEXT NOT NULL,
                 started_at TEXT,
                 finished_at TEXT,
-                config_json TEXT
+                config_json TEXT,
+                idempotency_key TEXT NULL
             )
             """
         )
+        columns = {row["name"] for row in conn.execute("PRAGMA table_info(jobs)").fetchall()}
+        if "idempotency_key" not in columns:
+            try:
+                conn.execute("ALTER TABLE jobs ADD COLUMN idempotency_key TEXT NULL")
+            except sqlite3.OperationalError as exc:
+                if "duplicate column name" not in str(exc).lower():
+                    raise
         conn.execute("CREATE INDEX IF NOT EXISTS idx_jobs_status_created ON jobs(status, created_at)")
         conn.execute("CREATE INDEX IF NOT EXISTS idx_jobs_user_created ON jobs(user_id, created_at)")
+        conn.execute(
+            "CREATE UNIQUE INDEX IF NOT EXISTS idx_jobs_user_idempotency "
+            "ON jobs(user_id, idempotency_key)"
+        )
         conn.execute(
             """
             CREATE TABLE IF NOT EXISTS worker_heartbeats (
@@ -236,23 +248,38 @@ def create_job(
     config: dict[str, Any] | None = None,
     status: str = "queued",
     output_dir: str | None = None,
+    idempotency_key: str | None = None,
 ) -> dict[str, Any]:
     if task_type not in JOB_TYPES:
         raise ValueError(f"Unsupported job task_type: {task_type}")
     if status not in JOB_STATUSES:
         raise ValueError(f"Unsupported job status: {status}")
     init_jobs_db()
+    normalized_key = str(idempotency_key).strip() if idempotency_key else None
     job_id = f"JOB{utc_now().strftime('%Y%m%d%H%M%S')}_{uuid.uuid4().hex[:8]}"
-    out_dir = Path(output_dir) if output_dir else Path(storage_service.build_job_output_dir(user_id=user_id, job_id=job_id)["local_path"])
-    out_dir.mkdir(parents=True, exist_ok=True)
     created = dt_text()
     with connect() as conn:
+        conn.execute("BEGIN IMMEDIATE")
+        if normalized_key:
+            existing = conn.execute(
+                "SELECT * FROM jobs WHERE user_id=? AND idempotency_key=?",
+                (int(user_id), normalized_key),
+            ).fetchone()
+            if existing:
+                conn.commit()
+                result = row_to_dict(existing) or {}
+                result["_created"] = False
+                return result
+        out_dir = Path(output_dir) if output_dir else Path(
+            storage_service.build_job_output_dir(user_id=user_id, job_id=job_id)["local_path"]
+        )
+        out_dir.mkdir(parents=True, exist_ok=True)
         conn.execute(
             """
             INSERT INTO jobs
             (job_id, user_id, task_type, status, progress, input_file_path, output_dir,
-             created_at, config_json)
-            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+             created_at, config_json, idempotency_key)
+            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
             """,
             (
                 job_id,
@@ -264,25 +291,59 @@ def create_job(
                 str(out_dir),
                 created,
                 json.dumps(config or {}, ensure_ascii=False, default=str),
+                normalized_key,
             ),
         )
-    return get_job(job_id) or {"job_id": job_id, "user_id": user_id, "task_type": task_type}
+        conn.commit()
+    result = get_job_internal(job_id) or {
+        "job_id": job_id,
+        "user_id": user_id,
+        "task_type": task_type,
+    }
+    result["_created"] = True
+    return result
 
 
-def get_job(job_id: str) -> dict[str, Any] | None:
+def get_job_internal(job_id: str) -> dict[str, Any] | None:
     init_jobs_db()
     with connect() as conn:
         row = conn.execute("SELECT * FROM jobs WHERE job_id=?", (job_id,)).fetchone()
     return row_to_dict(row)
 
 
-def list_jobs(user_id: int | None = None, status: str | None = None, limit: int = 100) -> list[dict[str, Any]]:
+def get_job_for_user(job_id: str, user_id: int) -> dict[str, Any] | None:
+    init_jobs_db()
+    with connect() as conn:
+        row = conn.execute(
+            "SELECT * FROM jobs WHERE job_id=? AND user_id=?",
+            (job_id, int(user_id)),
+        ).fetchone()
+    return row_to_dict(row)
+
+
+def get_job_result_for_user(job_id: str, user_id: int) -> dict[str, Any] | None:
+    job = get_job_for_user(job_id, user_id)
+    if not job or job.get("status") != "success" or not job.get("result_json_path"):
+        return None
+    return job
+
+
+def get_job_by_idempotency_for_user(
+    user_id: int, idempotency_key: str
+) -> dict[str, Any] | None:
+    init_jobs_db()
+    with connect() as conn:
+        row = conn.execute(
+            "SELECT * FROM jobs WHERE user_id=? AND idempotency_key=?",
+            (int(user_id), idempotency_key),
+        ).fetchone()
+    return row_to_dict(row)
+
+
+def list_jobs_internal(status: str | None = None, limit: int = 100) -> list[dict[str, Any]]:
     init_jobs_db()
     clauses = []
     params: list[Any] = []
-    if user_id is not None:
-        clauses.append("user_id=?")
-        params.append(user_id)
     if status is not None:
         clauses.append("status=?")
         params.append(status)
@@ -291,6 +352,59 @@ def list_jobs(user_id: int | None = None, status: str | None = None, limit: int 
     with connect() as conn:
         rows = conn.execute(f"SELECT * FROM jobs {where} ORDER BY created_at DESC LIMIT ?", params).fetchall()
     return [row_to_dict(row) for row in rows]
+
+
+def list_jobs_for_user(
+    user_id: int,
+    *,
+    status: str | None = None,
+    limit: int = 100,
+    offset: int = 0,
+) -> list[dict[str, Any]]:
+    init_jobs_db()
+    clauses = ["user_id=?"]
+    params: list[Any] = [int(user_id)]
+    if status is not None:
+        clauses.append("status=?")
+        params.append(status)
+    params.extend([int(limit), int(offset)])
+    with connect() as conn:
+        rows = conn.execute(
+            f"SELECT * FROM jobs WHERE {' AND '.join(clauses)} "
+            "ORDER BY created_at DESC, rowid DESC LIMIT ? OFFSET ?",
+            params,
+        ).fetchall()
+    return [row_to_dict(row) for row in rows]
+
+
+def find_active_job_for_user(
+    user_id: int,
+    *,
+    job_type: str | None = None,
+    statuses: tuple[str, ...] = ("queued", "running"),
+    mode: str | None = None,
+) -> dict[str, Any] | None:
+    if not statuses:
+        return None
+    invalid_statuses = set(statuses) - JOB_STATUSES
+    if invalid_statuses:
+        raise ValueError(f"Unsupported job statuses: {sorted(invalid_statuses)}")
+    clauses = ["user_id=?", f"status IN ({','.join('?' for _ in statuses)})"]
+    params: list[Any] = [int(user_id), *statuses]
+    if job_type:
+        clauses.append("task_type=?")
+        params.append(job_type)
+    if mode:
+        clauses.append("json_extract(config_json, '$.mode')=?")
+        params.append(mode)
+    init_jobs_db()
+    with connect() as conn:
+        row = conn.execute(
+            f"SELECT * FROM jobs WHERE {' AND '.join(clauses)} "
+            "ORDER BY created_at DESC, rowid DESC LIMIT 1",
+            params,
+        ).fetchone()
+    return row_to_dict(row)
 
 
 def claim_next_queued_job(task_types: list[str] | None = None) -> dict[str, Any] | None:
@@ -316,7 +430,7 @@ def claim_next_queued_job(task_types: list[str] | None = None) -> dict[str, Any]
             (now, row["job_id"]),
         )
         conn.commit()
-    return get_job(row["job_id"])
+    return get_job_internal(row["job_id"])
 
 
 def recover_stale_running_jobs(timeout_minutes: int = 240) -> int:
@@ -338,7 +452,7 @@ def recover_stale_running_jobs(timeout_minutes: int = 240) -> int:
     return cursor.rowcount
 
 
-def update_job(job_id: str, **values: Any) -> dict[str, Any] | None:
+def update_job_internal(job_id: str, **values: Any) -> dict[str, Any] | None:
     init_jobs_db()
     allowed = {
         "status",
@@ -375,23 +489,20 @@ def update_job(job_id: str, **values: Any) -> dict[str, Any] | None:
         updates.append("finished_at=?")
         params.append(now)
     if not updates:
-        return get_job(job_id)
+        return get_job_internal(job_id)
     params.append(job_id)
     with connect() as conn:
         conn.execute(f"UPDATE jobs SET {', '.join(updates)} WHERE job_id=?", params)
-    return get_job(job_id)
+    return get_job_internal(job_id)
 
 
-def cancel_job(job_id: str, user_id: int | None = None) -> bool:
+def cancel_job_for_user(job_id: str, user_id: int) -> bool:
     init_jobs_db()
-    params: list[Any] = [dt_text(), job_id]
-    user_clause = ""
-    if user_id is not None:
-        user_clause = " AND user_id=?"
-        params.append(user_id)
+    params: list[Any] = [dt_text(), job_id, int(user_id)]
     with connect() as conn:
         cursor = conn.execute(
-            f"UPDATE jobs SET status='cancelled', finished_at=? WHERE job_id=?{user_clause} AND status IN ('created','uploaded','queued')",
+            "UPDATE jobs SET status='cancelled', finished_at=? "
+            "WHERE job_id=? AND user_id=? AND status IN ('created','uploaded','queued')",
             params,
         )
     return cursor.rowcount > 0

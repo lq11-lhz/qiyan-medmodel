@@ -715,10 +715,11 @@ def render_new_user_guide():
 
 
 def render_task_history():
+    user_id = current_user().get("id")
     return render_task_history_page(
         current_user_func=current_user,
         list_tasks_func=platform.list_tasks,
-        list_task_events_func=platform.list_task_events,
+        list_task_events_func=lambda task_id: platform.list_task_events_for_user(task_id, user_id),
         render_dataframe_func=render_dataframe,
     )
 
@@ -729,15 +730,24 @@ def render_active_task_status():
         task_id = current_task_id()
         if not task_id or not current_user():
             return
-        tasks = _perf_call("platform.list_tasks", platform.list_tasks, current_user()["id"])
-        task = next((item for item in tasks if item["id"] == task_id), None)
+        task = _perf_call(
+            "platform.get_task_for_user",
+            platform.get_task_for_user,
+            task_id,
+            current_user()["id"],
+        )
         if not task:
             return
         status_text = {"pending": "待运行", "running": "运行中", "succeeded": "已完成",
                        "failed": "失败", "cancelled": "已取消"}.get(task["status"], task["status"])
         st.markdown(f"**任务 #{task_id}：{status_text}**　进度 {task.get('progress', 0)}%")
         st.progress(int(task.get("progress", 0)) / 100)
-        events = _perf_call("platform.list_task_events", platform.list_task_events, task_id)
+        events = _perf_call(
+            "platform.list_task_events_for_user",
+            platform.list_task_events_for_user,
+            task_id,
+            current_user()["id"],
+        )
         if events:
             latest = events[-1]
             st.caption(f"当前阶段：{latest['event_type']} | {latest.get('message') or ''}")
@@ -760,8 +770,7 @@ def render_active_task_dock():
     task = None
     user = current_user()
     if task_id and user:
-        tasks = platform.list_tasks(user["id"])
-        task = next((item for item in tasks if item["id"] == task_id), None)
+        task = platform.get_task_for_user(task_id, user["id"])
     if job.get("status") == "queued":
         status_label = "快速建模任务正在等待执行"
         status_message = "当前阶段：等待 Worker 处理"
@@ -996,6 +1005,7 @@ def init_session_state():
         "source_encoding": None,
         "active_platform_task_id": None,
         "active_training_job_id": None,
+        "workflow_run_id": None,
         "quick_execution_path": None,
         "quick_auto_preprocessing_config": None,
         "quick_auto_show_results": False,
@@ -2008,12 +2018,34 @@ def report_meta(path, figure_paths=None):
 
 
 def persist_training_dataframe_for_job(df, user_id, job_prefix="training"):
-    temp_job_id = f"{job_prefix}_{int(time.time())}_{os.getpid()}"
+    temp_job_id = f"{job_prefix}_{uuid.uuid4().hex}"
     folder = Path(storage_service.build_job_output_dir(user_id=user_id, job_id=temp_job_id)["local_path"])
     folder.mkdir(parents=True, exist_ok=True)
     path = folder / "input_df.joblib"
     joblib.dump(df, path)
     return str(path)
+
+
+def ensure_workflow_run_id():
+    workflow_run_id = st.session_state.get("workflow_run_id")
+    if not workflow_run_id:
+        workflow_run_id = str(uuid.uuid4())
+        st.session_state["workflow_run_id"] = workflow_run_id
+    return workflow_run_id
+
+
+def quick_idempotency_key(user_id, workflow_run_id):
+    return f"quick:{int(user_id)}:{workflow_run_id}"
+
+
+def cleanup_unclaimed_training_input(input_path):
+    path = Path(input_path)
+    try:
+        if path.name == "input_df.joblib" and path.parent.name.startswith("training_"):
+            path.unlink(missing_ok=True)
+            path.parent.rmdir()
+    except OSError:
+        logger.warning("Could not clean unclaimed training input: %s", path)
 
 
 def create_training_job_from_session(
@@ -2034,6 +2066,21 @@ def create_training_job_from_session(
         st.session_state
     ):
         return None
+    platform_task_id = current_task_id()
+    if platform_task_id and not platform.task_belongs_to_user(platform_task_id, user_id):
+        raise ValueError("任务不存在或无权访问。")
+    workflow_run_id = ensure_workflow_run_id()
+    idempotency_key = (
+        quick_idempotency_key(user_id, workflow_run_id)
+        if mode == "quick_modeling"
+        else None
+    )
+    if idempotency_key:
+        existing = cloud_jobs.get_job_by_idempotency_for_user(user_id, idempotency_key)
+        if existing:
+            existing["_created"] = False
+            st.session_state["active_training_job_id"] = existing["job_id"]
+            return existing
     input_path = persist_training_dataframe_for_job(df, user_id)
     config = {
         "mode": mode,
@@ -2043,13 +2090,14 @@ def create_training_job_from_session(
         "model_names": list(selected_model_names or []),
         "test_size": float(test_size),
         "auto_save_model": bool(st.session_state.get("auto_save_trained_model", True)),
-        "platform_task_id": current_task_id(),
+        "platform_task_id": platform_task_id,
         "original_filename": st.session_state.get("uploaded_filename"),
         "selected_sheet_name": st.session_state.get("selected_sheet_name"),
         "positive_label": st.session_state.get("positive_class") or st.session_state.get("omics_lasso_positive_class"),
         "label_mapping": original_binary_label_map(),
         "preprocessing_summary": st.session_state.get("preprocessing_summary"),
         "task_name": task_mode_label(),
+        "workflow_run_id": workflow_run_id,
         "feature_selection_config": {
             "selected_features": list(selected_features or []),
             "final_feature_columns": st.session_state.get("final_feature_columns") or list(selected_features or []),
@@ -2057,7 +2105,14 @@ def create_training_job_from_session(
         },
     }
     config.update(extra_config)
-    job = cloud_jobs.create_training_job(user_id=user_id, input_file_path=input_path, config=config)
+    job = cloud_jobs.create_training_job(
+        user_id=user_id,
+        input_file_path=input_path,
+        config=config,
+        idempotency_key=idempotency_key,
+    )
+    if not job.get("_created") and job.get("input_file_path") != input_path:
+        cleanup_unclaimed_training_input(input_path)
     st.session_state["active_training_job_id"] = job["job_id"]
     st.session_state["training_completed"] = False
     st.session_state["has_results"] = False
@@ -2066,11 +2121,19 @@ def create_training_job_from_session(
 
 def get_active_training_job():
     job_id = st.session_state.get("active_training_job_id")
-    return cloud_jobs.get_job(job_id) if job_id else None
+    user_id = current_user().get("id")
+    return cloud_jobs.get_job_for_user(job_id, user_id) if job_id and user_id else None
 
 
 def get_active_quick_training_job():
     job = get_active_training_job()
+    if not job:
+        user_id = current_user().get("id")
+        workflow_run_id = st.session_state.get("workflow_run_id")
+        if user_id and workflow_run_id:
+            job = cloud_jobs.get_job_by_idempotency_for_user(
+                user_id, quick_idempotency_key(user_id, workflow_run_id)
+            )
     if not job or (job.get("config") or {}).get("mode") != "quick_modeling":
         return None
     return job
@@ -2082,6 +2145,16 @@ def active_training_job_is_pending(job=None):
 
 
 def load_training_job_result_into_session(job):
+    user_id = current_user().get("id")
+    job_id = job.get("job_id") if isinstance(job, dict) else job
+    job = cloud_jobs.get_job_result_for_user(job_id, user_id) if job_id and user_id else None
+    if not job:
+        st.info("任务不存在或无权访问。")
+        return False
+    platform_task_id = (job.get("config") or {}).get("platform_task_id")
+    if platform_task_id and not platform.task_belongs_to_user(platform_task_id, user_id):
+        st.info("任务不存在或无权访问。")
+        return False
     result_path = job.get("result_json_path")
     if not result_path or not os.path.exists(result_path):
         st.info("训练 job 已完成，但结果摘要文件暂未找到。")
@@ -2160,9 +2233,10 @@ def load_training_job_result_into_session(job):
 def render_job_status(job_id, load_training_result=False):
     if not job_id:
         return
-    job = cloud_jobs.get_job(job_id)
+    user_id = current_user().get("id")
+    job = cloud_jobs.get_job_for_user(job_id, user_id) if user_id else None
     if not job:
-        st.info(f"未找到任务：{job_id}")
+        st.info("任务不存在或无权访问。")
         return
     c1, c2, c3 = st.columns(3)
     c1.metric("Job ID", job["job_id"])
@@ -3164,6 +3238,7 @@ def reset_workflow_session_state():
     st.session_state["current_step_idx"] = 0
     st.session_state["task_locked"] = False
     st.session_state["quick_execution_path"] = None
+    st.session_state["workflow_run_id"] = str(uuid.uuid4())
 
 
 def start_new_modeling_callback():
@@ -3173,8 +3248,20 @@ def start_new_modeling_callback():
 
 
 def continue_active_task_callback(job_id, status, platform_task_id=None):
+    user_id = current_user().get("id")
+    job = cloud_jobs.get_job_for_user(job_id, user_id) if user_id else None
+    if not job:
+        st.session_state["quick_worker_error"] = "任务不存在或无权访问。"
+        return
+    config = job.get("config") or {}
+    status = job.get("status")
+    platform_task_id = config.get("platform_task_id")
+    if platform_task_id and not platform.task_belongs_to_user(platform_task_id, user_id):
+        st.session_state["quick_worker_error"] = "任务不存在或无权访问。"
+        return
     st.session_state["active_training_job_id"] = job_id
     st.session_state["active_platform_task_id"] = platform_task_id
+    st.session_state["workflow_run_id"] = config.get("workflow_run_id") or str(uuid.uuid4())
     st.session_state["task_mode"] = "quick"
     st.session_state["task_mode_label"] = TASK_MODES["quick"]["name"]
     st.session_state["task_locked"] = True
@@ -3747,6 +3834,9 @@ def workflow_reset_callback():
     ):
         return
     clear_all_data()
+    st.session_state["workflow_run_id"] = str(uuid.uuid4())
+    st.session_state["active_training_job_id"] = None
+    st.session_state["active_platform_task_id"] = None
     st.session_state["task_locked"] = False
     request_scroll_to_top()
 
@@ -3990,16 +4080,12 @@ def query_dashboard_active_quick_job():
     user_id = current_user().get("id")
     if not user_id:
         return None
-    jobs = cloud_jobs.list_user_jobs(user_id, limit=100)
-    for job in jobs:
-        config = job.get("config") or {}
-        if (
-            job.get("task_type") == "training"
-            and config.get("mode") == "quick_modeling"
-            and job.get("status") in {"queued", "running"}
-        ):
-            return job
-    return None
+    return cloud_jobs.find_active_job_for_user(
+        user_id,
+        job_type="training",
+        statuses=("queued", "running"),
+        mode="quick_modeling",
+    )
 
 
 def timed_dashboard_image_data_uri(path_str):
@@ -4120,7 +4206,9 @@ def quick_cancel_queued_job_and_configure_callback():
         st.session_state["quick_job_action_message"] = "任务已被 Worker 领取，当前不能取消；可返回工作台让任务继续执行。"
         return
     user = current_user()
-    cancelled = cloud_jobs.cancel_job(job["job_id"], user_id=user.get("id") if user else None)
+    if not user or not user.get("id"):
+        return
+    cancelled = cloud_jobs.cancel_job_for_user(job["job_id"], user["id"])
     if not cancelled:
         st.session_state["quick_job_action_message"] = "任务状态已变化，取消未成功。请刷新状态后重试。"
         return
@@ -4457,6 +4545,13 @@ def run_quick_medical_analysis(target_col):
         st.session_state["quick_execution_path"] = "auto"
         set_current_step_state(active_step_index_by_id("training"), validate_prior=False)
         return existing_job
+    if not quick_job_service.worker_is_ready_for_quick_job(st.session_state):
+        return
+    user_id = current_user().get("id")
+    if not user_id:
+        st.session_state["quick_worker_error"] = "请先登录后再提交训练任务。"
+        return
+    workflow_run_id = ensure_workflow_run_id()
     df = st.session_state.get("working_df")
     if df is None:
         df = st.session_state.get("raw_df")
@@ -4467,12 +4562,15 @@ def run_quick_medical_analysis(target_col):
     if not target_ok:
         st.info(target_message)
         return
-    if not quick_job_service.worker_is_ready_for_quick_job(st.session_state):
-        return
-    platform_task_id = ensure_platform_task(target_col=target_col)
+    idempotency_key = quick_idempotency_key(user_id, workflow_run_id)
+    existing_job = cloud_jobs.get_job_by_idempotency_for_user(user_id, idempotency_key)
+    if existing_job:
+        continue_active_task_callback(existing_job["job_id"], existing_job["status"])
+        return existing_job
     numeric_columns = df.select_dtypes(include=["number"]).columns.tolist()
     quick_features = [col for col in numeric_columns if col != target_col]
     if len(quick_features) >= 2:
+        platform_task_id = ensure_platform_task(target_col=target_col)
         quick_task_type = "分类" if df[target_col].dropna().nunique() <= 10 else "回归"
         quick_models = ["Random Forest Classifier"] if quick_task_type == "分类" else ["Random Forest Regressor"]
         st.session_state["selected_features"] = quick_features
@@ -4502,11 +4600,14 @@ def run_quick_medical_analysis(target_col):
         )
         if job is None:
             return
-        task_stage("模型训练已入队", f"快速建模训练任务已创建：{job['job_id']}。", 45, status="pending",
-                   feature_count=len(quick_features), model_candidates=quick_models)
+        if job.get("_created"):
+            task_stage("模型训练已入队", f"快速建模训练任务已创建：{job['job_id']}。", 45, status="pending",
+                       feature_count=len(quick_features), model_candidates=quick_models)
         st.session_state["quick_execution_path"] = "auto"
         st.session_state["active_training_job_id"] = job["job_id"]
-        st.session_state["active_platform_task_id"] = platform_task_id
+        st.session_state["active_platform_task_id"] = (
+            (job.get("config") or {}).get("platform_task_id") or platform_task_id
+        )
         st.session_state["quick_auto_show_results"] = False
         for completed_step_id in ("upload", "medical_config", "missing"):
             mark_step_completed(completed_step_id)
@@ -8562,7 +8663,13 @@ def render_export_page():
 
     if st.button("生成完整医学分析报告", key="btn_generate_full_report", type="primary", use_container_width=True):
         source_result = None
-        active_job = cloud_jobs.get_job(st.session_state.get("active_training_job_id")) if st.session_state.get("active_training_job_id") else None
+        active_job = (
+            cloud_jobs.get_job_for_user(
+                st.session_state.get("active_training_job_id"), current_user().get("id")
+            )
+            if st.session_state.get("active_training_job_id") and current_user().get("id")
+            else None
+        )
         if active_job:
             source_result = active_job.get("result_json_path")
         report_job = cloud_jobs.create_report_generation_job(

@@ -15,7 +15,7 @@ if str(ROOT) not in sys.path:
     sys.path.insert(0, str(ROOT))
 os.environ.setdefault("APP_DB_PATH", str(ROOT / "test_outputs" / "async_job_demo.db"))
 
-from cloud_app.jobs import create_external_validation_job, create_report_generation_job, create_training_job, get_job
+from cloud_app.jobs import create_external_validation_job, create_report_generation_job, create_training_job, get_job_internal as get_job
 from services import auth_service, job_service
 from school_worker.worker import run_once
 

@@ -505,8 +505,13 @@ def update_task(task_id, user_id, status=None, progress=None, event_type=None, m
 def add_task_event(task_id, user_id, event_type, message=None, progress=None):
     with connect() as conn:
         conn.execute(
-            "INSERT INTO task_events (task_id, user_id, event_type, message, progress, created_at) VALUES (?, ?, ?, ?, ?, ?)",
-            (task_id, user_id, event_type, (message or "")[:500], progress, dt_text()),
+            """
+            INSERT INTO task_events (task_id, user_id, event_type, message, progress, created_at)
+            SELECT id, user_id, ?, ?, ?, ?
+              FROM modeling_tasks
+             WHERE id=? AND user_id=?
+            """,
+            (event_type, (message or "")[:500], progress, dt_text(), task_id, user_id),
         )
 
 
@@ -514,6 +519,30 @@ def list_tasks(user_id=None, is_admin=False):
     if is_admin:
         return _all("""SELECT t.*, u.username FROM modeling_tasks t JOIN users u ON u.id=t.user_id ORDER BY t.id DESC""")
     return _all("SELECT * FROM modeling_tasks WHERE user_id=? ORDER BY id DESC", (user_id,))
+
+
+def get_task_for_user(task_id, user_id):
+    return _one(
+        "SELECT * FROM modeling_tasks WHERE id=? AND user_id=?",
+        (task_id, user_id),
+    )
+
+
+def task_belongs_to_user(task_id, user_id):
+    return bool(get_task_for_user(task_id, user_id))
+
+
+def list_task_events_for_user(task_id, user_id):
+    return _all(
+        """
+        SELECT e.*
+          FROM task_events e
+          JOIN modeling_tasks t ON t.id=e.task_id AND t.user_id=e.user_id
+         WHERE e.task_id=? AND t.user_id=?
+         ORDER BY e.id
+        """,
+        (task_id, user_id),
+    )
 
 
 def list_task_events(task_id=None):

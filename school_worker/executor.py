@@ -205,7 +205,7 @@ def execute_training_job(job: dict[str, Any]) -> dict[str, Any]:
     }
     result_json_path = output_dir / "result.json"
     _write_json(result_json_path, summary)
-    cloud_jobs.register_result(
+    cloud_jobs.register_result_internal(
         job_id,
         result_json_path=str(result_json_path),
         model_artifact_path=(saved_model or {}).get("model_artifact_path"),
@@ -234,7 +234,7 @@ def execute_external_validation_job(job: dict[str, Any]) -> dict[str, Any]:
     model, metadata, row = model_service.load_model_bundle(
         model_id,
         user_id=int(job["user_id"]),
-        is_admin=bool(config.get("is_admin", False)),
+        is_admin=False,
     )
     feature_cols = list(metadata.get("feature_columns") or json.loads(row.get("feature_columns_json") or "[]"))
     external_df = _load_dataframe(job["input_file_path"])
@@ -316,7 +316,7 @@ def execute_external_validation_job(job: dict[str, Any]) -> dict[str, Any]:
     }
     result_json_path = output_dir / "result.json"
     _write_json(result_json_path, summary)
-    cloud_jobs.register_result(
+    cloud_jobs.register_result_internal(
         job["job_id"],
         result_json_path=str(result_json_path),
         report_path=str(report_path),
@@ -328,7 +328,7 @@ def execute_report_generation_job(job: dict[str, Any]) -> dict[str, Any]:
     cloud_jobs.update_job_status(job["job_id"], status="running", progress=20)
     payload = report_service.generate_full_report_for_job(job)
     result_json_path = str(Path(job["output_dir"]) / "result.json")
-    cloud_jobs.register_result(
+    cloud_jobs.register_result_internal(
         job["job_id"],
         result_json_path=result_json_path,
         report_path=payload.get("word_report_path"),
@@ -341,9 +341,11 @@ def execute_save_model_job(job: dict[str, Any]) -> dict[str, Any]:
     training_job_id = config.get("training_job_id")
     if not training_job_id:
         raise ValueError("save_model job requires training_job_id.")
-    training_job = cloud_jobs.get_job(training_job_id)
+    training_job = cloud_jobs.get_job_internal(training_job_id)
     if not training_job or training_job.get("status") != "success":
         raise ValueError("Referenced training job is not successful or cannot be found.")
+    if int(training_job["user_id"]) != int(job["user_id"]):
+        raise ValueError("Referenced training job belongs to a different user.")
     result_json_path = training_job.get("result_json_path")
     if not result_json_path:
         raise ValueError("Referenced training job has no result_json_path.")
@@ -393,7 +395,7 @@ def execute_save_model_job(job: dict[str, Any]) -> dict[str, Any]:
         "saved_model": saved_model,
     }
     _write_json(result_json_path, payload)
-    cloud_jobs.register_result(
+    cloud_jobs.register_result_internal(
         job["job_id"],
         result_json_path=str(result_json_path),
         model_artifact_path=saved_model.get("model_artifact_path"),

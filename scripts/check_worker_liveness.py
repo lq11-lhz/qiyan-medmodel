@@ -68,7 +68,7 @@ def test_failed_job_isolated_and_next_job_succeeds(monkeypatch, tmp_path):
     def controlled_training(job):
         if job["job_id"] == job_a["job_id"]:
             raise ValueError("controlled failure")
-        cloud_jobs.register_result(job["job_id"])
+        cloud_jobs.register_result_internal(job["job_id"])
         return {"job_id": job["job_id"], "status": "success"}
 
     monkeypatch.setattr(executor, "execute_training_job", controlled_training)
@@ -77,9 +77,9 @@ def test_failed_job_isolated_and_next_job_succeeds(monkeypatch, tmp_path):
     second = worker.run_once()
 
     assert first.claimed is True and first.succeeded is False
-    assert job_service.get_job(job_a["job_id"])["status"] == "failed"
+    assert job_service.get_job_internal(job_a["job_id"])["status"] == "failed"
     assert second.claimed is True and second.succeeded is True
-    assert job_service.get_job(job_b["job_id"])["status"] == "success"
+    assert job_service.get_job_internal(job_b["job_id"])["status"] == "success"
 
 
 def test_quick_submission_is_blocked_when_worker_offline():

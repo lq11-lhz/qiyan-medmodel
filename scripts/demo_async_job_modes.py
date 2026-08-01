@@ -15,7 +15,7 @@ if str(ROOT) not in sys.path:
     sys.path.insert(0, str(ROOT))
 os.environ.setdefault("APP_DB_PATH", str(ROOT / "test_outputs" / "async_job_modes.db"))
 
-from cloud_app.jobs import create_external_validation_job, create_report_generation_job, create_training_job, get_job
+from cloud_app.jobs import create_external_validation_job, create_report_generation_job, create_training_job, get_job_internal as get_job
 from services import auth_service, job_service
 from school_worker.worker import run_once
 
@@ -179,7 +179,7 @@ def main() -> None:
         config={"mode": "quick_modeling", "feature_columns": features, "target_column": "target"},
         status="queued",
     )
-    job_service.update_job(stale["job_id"], status="running", started_at="2000-01-01T00:00:00+00:00")
+    job_service.update_job_internal(stale["job_id"], status="running", started_at="2000-01-01T00:00:00+00:00")
     recovered = job_service.recover_stale_running_jobs(timeout_minutes=1)
     recovered_job = get_job(stale["job_id"])
     print("stale_recovered", recovered, recovered_job["status"])
