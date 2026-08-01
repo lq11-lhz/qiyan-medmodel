@@ -104,7 +104,7 @@ from src.visualization import plot_confusion_matrix, plot_feature_importance, pl
 from src.chart_style import BASELINE_COLOR, color_for_metric, color_for_model, color_for_trace, configure_matplotlib_chinese_font
 from src import platform_services as platform
 from services import model_service
-from services import job_service, storage_service
+from services import job_service, quick_job_service, storage_service
 from cloud_app import jobs as cloud_jobs
 from qiyan_ui.assets import image_data_uri, mascot_img_html
 from qiyan_ui.config import (
@@ -1002,6 +1002,7 @@ def init_session_state():
         "quick_job_details_expanded": False,
         "quick_job_refresh_count": 0,
         "quick_job_action_message": None,
+        "quick_worker_error": None,
         "last_training_signature": None,
         "external_event_recorded": False,
         "uploaded_files_data": [],
@@ -2029,6 +2030,10 @@ def create_training_job_from_session(
     user_id = user.get("id")
     if not user_id:
         raise ValueError("请先登录后再提交训练任务。")
+    if mode == "quick_modeling" and not quick_job_service.worker_is_ready_for_quick_job(
+        st.session_state
+    ):
+        return None
     input_path = persist_training_dataframe_for_job(df, user_id)
     config = {
         "mode": mode,
@@ -4462,6 +4467,8 @@ def run_quick_medical_analysis(target_col):
     if not target_ok:
         st.info(target_message)
         return
+    if not quick_job_service.worker_is_ready_for_quick_job(st.session_state):
+        return
     platform_task_id = ensure_platform_task(target_col=target_col)
     numeric_columns = df.select_dtypes(include=["number"]).columns.tolist()
     quick_features = [col for col in numeric_columns if col != target_col]
@@ -4493,6 +4500,8 @@ def run_quick_medical_analysis(target_col):
             top_k=min(20, len(quick_features)),
             training_source="raw_df",
         )
+        if job is None:
+            return
         task_stage("模型训练已入队", f"快速建模训练任务已创建：{job['job_id']}。", 45, status="pending",
                    feature_count=len(quick_features), model_candidates=quick_models)
         st.session_state["quick_execution_path"] = "auto"
@@ -4935,6 +4944,8 @@ def render_upload_page():
                     disabled=quick_job_pending,
                     on_click=quick_manual_path_callback,
                 )
+            if st.session_state.get("quick_worker_error"):
+                st.info(st.session_state["quick_worker_error"])
             if quick_job_pending:
                 st.info("快速建模任务正在等待或执行中，不能同时进入手动配置。如需重新配置，请等待任务结束；本轮不会自动取消后台任务。")
                 st.button(

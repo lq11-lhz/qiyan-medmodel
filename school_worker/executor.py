@@ -1,8 +1,8 @@
 ﻿from __future__ import annotations
 
 import json
+import logging
 import math
-import traceback
 from pathlib import Path
 from typing import Any
 
@@ -25,6 +25,13 @@ from src.medical_metrics import compute_binary_clinical_metrics
 from src.modeling import (
     export_external_predictions,
 )
+
+
+logger = logging.getLogger(__name__)
+
+
+class JobExecutionError(RuntimeError):
+    """A job-level failure that was persisted as failed and may be isolated."""
 
 
 def _json_default(value: Any) -> Any:
@@ -408,26 +415,32 @@ def execute_job(job: dict[str, Any]) -> dict[str, Any]:
             return execute_save_model_job(job)
         raise ValueError(f"Unsupported job type: {job['task_type']}")
     except Exception as exc:
+        logger.exception(
+            "Job execution failed: job_id=%s task_type=%s",
+            job.get("job_id"),
+            job.get("task_type"),
+        )
         error_path = Path(job["output_dir"]) / "error.txt"
-        error_path.parent.mkdir(parents=True, exist_ok=True)
-        tb = traceback.format_exc()
         error_context = {
             "job_id": job.get("job_id"),
             "task_type": job.get("task_type"),
             "mode": (job.get("config") or {}).get("mode"),
-            "user_id": job.get("user_id"),
             "status": "failed",
-            "error_message": str(exc),
+            "error_code": "job_execution_failed",
+            "error_message": "任务执行失败，请稍后重试或联系管理员。",
             "failed_stage": (job.get("config") or {}).get("mode") or job.get("task_type"),
-            "input_file_path": job.get("input_file_path"),
-            "output_dir": job.get("output_dir"),
-            "traceback_summary": tb[-4000:],
         }
-        error_path.write_text(json.dumps(error_context, ensure_ascii=False, indent=2), encoding="utf-8")
+        try:
+            error_path.parent.mkdir(parents=True, exist_ok=True)
+            error_path.write_text(
+                json.dumps(error_context, ensure_ascii=False, indent=2), encoding="utf-8"
+            )
+        except Exception:
+            logger.exception("Failed to write safe job error summary: job_id=%s", job.get("job_id"))
         cloud_jobs.update_job_status(
             job["job_id"],
             status="failed",
             progress=100,
             error_message=json.dumps(error_context, ensure_ascii=False)[:1000],
         )
-        raise
+        raise JobExecutionError(f"Job {job.get('job_id')} failed") from exc

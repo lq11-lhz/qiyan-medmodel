@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import hashlib
 import json
+import os
 import sqlite3
 import uuid
 from datetime import datetime, timezone
@@ -15,6 +16,7 @@ from services.runtime_config import resolved_database_path
 JOB_STATUSES = {"created", "uploaded", "queued", "running", "success", "failed", "cancelled"}
 JOB_TYPES = {"training", "external_validation", "report_generation", "save_model"}
 JOB_ROOT = Path("outputs/jobs")
+DEFAULT_WORKER_OFFLINE_AFTER_SECONDS = 30
 
 
 def utc_now() -> datetime:
@@ -62,6 +64,145 @@ def init_jobs_db() -> None:
         )
         conn.execute("CREATE INDEX IF NOT EXISTS idx_jobs_status_created ON jobs(status, created_at)")
         conn.execute("CREATE INDEX IF NOT EXISTS idx_jobs_user_created ON jobs(user_id, created_at)")
+        conn.execute(
+            """
+            CREATE TABLE IF NOT EXISTS worker_heartbeats (
+                worker_id TEXT PRIMARY KEY,
+                hostname TEXT NOT NULL,
+                pid INTEGER NOT NULL,
+                status TEXT NOT NULL,
+                started_at TEXT NOT NULL,
+                last_heartbeat_at TEXT NOT NULL,
+                current_job_id TEXT,
+                python_executable TEXT NOT NULL,
+                project_root TEXT NOT NULL,
+                updated_at TEXT NOT NULL
+            )
+            """
+        )
+        conn.execute(
+            "CREATE INDEX IF NOT EXISTS idx_worker_heartbeats_last_seen "
+            "ON worker_heartbeats(last_heartbeat_at DESC)"
+        )
+
+
+def update_worker_heartbeat(
+    *,
+    worker_id: str,
+    hostname: str,
+    pid: int,
+    status: str,
+    python_executable: str,
+    project_root: str,
+    current_job_id: str | None = None,
+    started_at: str | None = None,
+) -> dict[str, Any]:
+    if status not in {"idle", "busy", "stopped"}:
+        raise ValueError(f"Unsupported worker status: {status}")
+    init_jobs_db()
+    now = dt_text()
+    with connect() as conn:
+        conn.execute(
+            """
+            INSERT INTO worker_heartbeats
+                (worker_id, hostname, pid, status, started_at, last_heartbeat_at,
+                 current_job_id, python_executable, project_root, updated_at)
+            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+            ON CONFLICT(worker_id) DO UPDATE SET
+                hostname=excluded.hostname,
+                pid=excluded.pid,
+                status=excluded.status,
+                last_heartbeat_at=excluded.last_heartbeat_at,
+                current_job_id=excluded.current_job_id,
+                python_executable=excluded.python_executable,
+                project_root=excluded.project_root,
+                updated_at=excluded.updated_at
+            """,
+            (
+                worker_id,
+                hostname,
+                int(pid),
+                status,
+                started_at or now,
+                now,
+                current_job_id,
+                python_executable,
+                project_root,
+                now,
+            ),
+        )
+    return get_worker_status(worker_id) or {"worker_id": worker_id, "status": status}
+
+
+def get_worker_status(worker_id: str) -> dict[str, Any] | None:
+    init_jobs_db()
+    with connect() as conn:
+        row = conn.execute(
+            "SELECT * FROM worker_heartbeats WHERE worker_id=?", (worker_id,)
+        ).fetchone()
+    return dict(row) if row else None
+
+
+def get_latest_worker_status() -> dict[str, Any] | None:
+    init_jobs_db()
+    with connect() as conn:
+        row = conn.execute(
+            "SELECT * FROM worker_heartbeats ORDER BY last_heartbeat_at DESC LIMIT 1"
+        ).fetchone()
+    return dict(row) if row else None
+
+
+def _heartbeat_age_seconds(value: str, now: datetime | None = None) -> float:
+    heartbeat_at = datetime.fromisoformat(value.replace("Z", "+00:00"))
+    if heartbeat_at.tzinfo is None:
+        heartbeat_at = heartbeat_at.replace(tzinfo=timezone.utc)
+    return max(0.0, ((now or utc_now()) - heartbeat_at.astimezone(timezone.utc)).total_seconds())
+
+
+def is_worker_available(max_age_seconds: int | float | None = None) -> dict[str, Any]:
+    max_age = float(
+        max_age_seconds
+        if max_age_seconds is not None
+        else os.getenv("WORKER_OFFLINE_AFTER_SECONDS", str(DEFAULT_WORKER_OFFLINE_AFTER_SECONDS))
+    )
+    init_jobs_db()
+    with connect() as conn:
+        workers = [
+            dict(row)
+            for row in conn.execute(
+                "SELECT * FROM worker_heartbeats ORDER BY last_heartbeat_at DESC"
+            ).fetchall()
+        ]
+    if not workers:
+        return {
+            "available": False,
+            "worker_id": None,
+            "status": None,
+            "current_job_id": None,
+            "last_heartbeat_at": None,
+            "age_seconds": None,
+        }
+    for worker in workers:
+        age_seconds = _heartbeat_age_seconds(worker["last_heartbeat_at"])
+        if worker["status"] != "stopped" and age_seconds <= max_age:
+            return {
+                "available": True,
+                "worker_id": worker["worker_id"],
+                "status": worker["status"],
+                "current_job_id": worker.get("current_job_id"),
+                "last_heartbeat_at": worker["last_heartbeat_at"],
+                "age_seconds": age_seconds,
+            }
+    latest = workers[0]
+    age_seconds = _heartbeat_age_seconds(latest["last_heartbeat_at"])
+    return {
+        "available": False,
+        "worker_id": latest["worker_id"],
+        "status": latest["status"],
+        "current_job_id": latest.get("current_job_id"),
+        "last_heartbeat_at": latest["last_heartbeat_at"],
+        "age_seconds": age_seconds,
+    }
 
 
 def row_to_dict(row: sqlite3.Row | None) -> dict[str, Any] | None:
