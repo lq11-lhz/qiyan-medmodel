@@ -6,6 +6,7 @@ import hmac
 import os
 import secrets
 import sqlite3
+import threading
 from datetime import datetime, timedelta, timezone
 
 from sqlalchemy.exc import IntegrityError
@@ -23,7 +24,22 @@ from services.email_service import SMTP_CONFIG_ERROR, send_email_code, smtp_conf
 from services.sms_service import send_sms_code, sms_enabled
 
 
+_INIT_LOCK = threading.Lock()
+_INITIALIZED_DATABASES: set[str] = set()
+
+
 def init_database() -> None:
+    key = database_url()
+    if key in _INITIALIZED_DATABASES:
+        return
+    with _INIT_LOCK:
+        if key in _INITIALIZED_DATABASES:
+            return
+        _initialize_database_schema()
+        _INITIALIZED_DATABASES.add(key)
+
+
+def _initialize_database_schema() -> None:
     create_all(engine)
     _migrate_existing_sqlite()
 

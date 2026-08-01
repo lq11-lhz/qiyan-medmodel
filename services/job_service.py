@@ -4,6 +4,7 @@ import hashlib
 import json
 import os
 import sqlite3
+import threading
 import uuid
 from datetime import datetime, timezone
 from pathlib import Path
@@ -17,6 +18,8 @@ JOB_STATUSES = {"created", "uploaded", "queued", "running", "success", "failed",
 JOB_TYPES = {"training", "external_validation", "report_generation", "save_model"}
 JOB_ROOT = Path("outputs/jobs")
 DEFAULT_WORKER_OFFLINE_AFTER_SECONDS = 30
+_INIT_LOCK = threading.Lock()
+_INITIALIZED_DATABASES: set[Path] = set()
 
 
 def utc_now() -> datetime:
@@ -40,6 +43,17 @@ def connect() -> sqlite3.Connection:
 
 
 def init_jobs_db() -> None:
+    database_path = db_path().resolve()
+    if database_path in _INITIALIZED_DATABASES:
+        return
+    with _INIT_LOCK:
+        if database_path in _INITIALIZED_DATABASES:
+            return
+        _initialize_jobs_db()
+        _INITIALIZED_DATABASES.add(database_path)
+
+
+def _initialize_jobs_db() -> None:
     with connect() as conn:
         conn.execute(
             """

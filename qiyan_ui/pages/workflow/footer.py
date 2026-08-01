@@ -1,11 +1,15 @@
 """Presentation-only footer actions for the modeling workflow."""
 
-import time
-
 import streamlit as st
+
+from services import perf_service
 
 
 def _workflow_footer_debug(event: str, **data) -> None:
+    if not perf_service.workflow_debug_enabled():
+        return
+    import time
+
     timestamp = time.strftime("%H:%M:%S")
     details = {
         "task_mode": st.session_state.get("task_mode"),
@@ -18,7 +22,7 @@ def _workflow_footer_debug(event: str, **data) -> None:
         **data,
     }
     rendered_details = " ".join(f"{key}={value!r}" for key, value in details.items())
-    print(f"[WF_DEBUG {timestamp}] {event} {rendered_details}", flush=True)
+    print(f"[WF_DEBUG {timestamp}] {event} {rendered_details}")
 
 
 def render_workflow_footer(

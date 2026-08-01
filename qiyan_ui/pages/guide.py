@@ -140,13 +140,14 @@ def render_new_user_guide(navigate_to_func):
                     with st.container(key="guide_primary_action"):
                         button_column, _ = st.columns([0.32, 0.68], gap="medium")
                         with button_column:
-                            if st.button(
+                            st.button(
                                 "开始建模",
                                 key="guide_start_modeling",
                                 type="primary",
                                 use_container_width=True,
-                            ):
-                                navigate_to_func("modeling")
+                                on_click=navigate_to_func,
+                                args=("modeling",),
+                            )
 
                 with header_visual:
                     st.markdown(

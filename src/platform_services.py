@@ -11,6 +11,7 @@ import secrets
 import smtplib
 import sqlite3
 import ssl
+import threading
 import time
 import uuid
 from datetime import datetime, timedelta, timezone
@@ -25,6 +26,10 @@ from services import auth_service
 
 STATUS_VALUES = {"pending", "running", "succeeded", "failed", "cancelled"}
 FEEDBACK_STATUS_VALUES = {"未读", "已读", "已处理"}
+
+
+_INIT_LOCK = threading.Lock()
+_INITIALIZED_DATABASES: set[Path] = set()
 
 
 def utc_now():
@@ -52,6 +57,17 @@ def connect():
 
 
 def initialize_database():
+    database_path = db_path().resolve()
+    if database_path in _INITIALIZED_DATABASES:
+        return
+    with _INIT_LOCK:
+        if database_path in _INITIALIZED_DATABASES:
+            return
+        _initialize_platform_database()
+        _INITIALIZED_DATABASES.add(database_path)
+
+
+def _initialize_platform_database():
     auth_service.init_database()
     with connect() as conn:
         conn.executescript(

@@ -6,7 +6,6 @@ import inspect
 import importlib
 import logging
 import uuid
-from contextvars import ContextVar
 from io import BytesIO
 from pathlib import Path
 
@@ -105,6 +104,8 @@ from src.chart_style import BASELINE_COLOR, color_for_metric, color_for_model, c
 from src import platform_services as platform
 from services import model_service
 from services import job_service, quick_job_service, storage_service
+from services import perf_service
+from services.runtime_config import get_runtime_config
 from cloud_app import jobs as cloud_jobs
 from qiyan_ui.assets import image_data_uri, mascot_img_html
 from qiyan_ui.config import (
@@ -139,25 +140,26 @@ from qiyan_ui.pages.workflow import render_workflow_shell
 
 logger = logging.getLogger(__name__)
 
-_PERF_RUN_ID = ContextVar("perf_run_id", default=None)
-
-
 def _perf_debug(section: str, started_at: float, *, run_id=None) -> None:
-    resolved_run_id = run_id or _PERF_RUN_ID.get()
-    run_part = f"run_id={resolved_run_id} " if resolved_run_id else ""
-    elapsed_ms = (time.perf_counter() - started_at) * 1000
-    print(f"[PERF_DEBUG] {run_part}section={section} elapsed_ms={elapsed_ms:.1f}", flush=True)
+    perf_service.log_elapsed(section, started_at, run_id=run_id)
 
 
 def _perf_call(section: str, func, *args, **kwargs):
-    started_at = time.perf_counter()
-    try:
-        return func(*args, **kwargs)
-    finally:
-        _perf_debug(section, started_at)
+    return perf_service.timed_call(section, func, *args, **kwargs)
+
+
+def _perf_event(event: str, widget_key: str) -> None:
+    """Associate a user action with the Streamlit run it triggers."""
+    if not perf_service.perf_enabled():
+        return
+    run_id = uuid.uuid4().hex[:12]
+    st.session_state["_perf_next_run_id"] = run_id
+    perf_service.log_event(event, widget_key, run_id=run_id)
 
 
 def _workflow_debug(event: str, **data) -> None:
+    if not perf_service.workflow_debug_enabled():
+        return
     timestamp = time.strftime("%H:%M:%S")
     details = {
         "task_mode": st.session_state.get("task_mode"),
@@ -170,7 +172,7 @@ def _workflow_debug(event: str, **data) -> None:
         **data,
     }
     rendered_details = " ".join(f"{key}={value!r}" for key, value in details.items())
-    print(f"[WF_DEBUG {timestamp}] {event} {rendered_details}", flush=True)
+    print(f"[WF_DEBUG {timestamp}] {event} {rendered_details}")
 
 
 REPORT_TITLE = "启研智模｜QiYan MedModel 医学数据智能建模分析报告"
@@ -363,6 +365,16 @@ def render_auth_card_footer(copy="首次使用请先注册，完成验证后即�
     )
 
 
+def app_password_callback(expected_password):
+    _perf_event("authentication", "app_access_btn")
+    entered_password = st.session_state.get("app_access_password", "")
+    if entered_password == expected_password:
+        st.session_state["app_authenticated"] = True
+        st.session_state.pop("app_access_error", None)
+    elif entered_password:
+        st.session_state["app_access_error"] = "访问密码不正确。"
+
+
 def require_app_password():
     app_password = get_configured_app_password()
     if not app_password:
@@ -380,13 +392,17 @@ def require_app_password():
         with auth_col:
             with st.container(key="auth_card"):
                 render_auth_card_header("访问启研智模", "当前部署启用了平台访问保护。请输入访问密码后继续登录。")
-                entered_password = st.text_input("访问密码", type="password", key="app_access_password", placeholder="请输入访问密码")
-                if st.button("继续", type="primary", key="app_access_btn", use_container_width=True) or entered_password:
-                    if entered_password == app_password:
-                        st.session_state["app_authenticated"] = True
-                        st.rerun()
-                    elif entered_password:
-                        st.error("访问密码不正确。")
+                st.text_input("访问密码", type="password", key="app_access_password", placeholder="请输入访问密码")
+                st.button(
+                    "继续",
+                    type="primary",
+                    key="app_access_btn",
+                    use_container_width=True,
+                    on_click=app_password_callback,
+                    args=(app_password,),
+                )
+                if st.session_state.get("app_access_error"):
+                    st.error(st.session_state["app_access_error"])
                 render_auth_card_footer("通过访问保护后，您可继续登录账号并使用医学数据建模功能。")
     st.stop()
 
@@ -427,7 +443,70 @@ def clear_authenticated_session():
     st.session_state["page_mode"] = "home"
 
 
+def password_login_callback():
+    _perf_event("authentication", "auth_login_form")
+    st.session_state.pop("auth_login_error", None)
+    try:
+        logged_in = platform.authenticate(
+            st.session_state.get("auth_login_name", ""),
+            st.session_state.get("auth_login_password", ""),
+        )
+        set_authenticated_session(logged_in)
+    except Exception as exc:
+        st.session_state["auth_login_error"] = str(exc)
+
+
+def phone_login_callback():
+    _perf_event("authentication", "phone_login_btn")
+    st.session_state.pop("auth_login_error", None)
+    try:
+        logged_in = platform.authenticate_phone_code(
+            st.session_state.get("phone_login_phone", ""),
+            st.session_state.get("phone_login_code", ""),
+        )
+        set_authenticated_session(logged_in)
+    except Exception as exc:
+        st.session_state["auth_login_error"] = str(exc)
+
+
+def register_verify_callback(target_type):
+    _perf_event("registration", "register_verify_create_btn")
+    st.session_state.pop("registration_error", None)
+    try:
+        created_user = platform.verify_register_code_and_create_user(
+            target_type,
+            st.session_state.get(f"register_{target_type}_target", ""),
+            st.session_state.get(f"register_{target_type}_code", ""),
+        )
+        st.session_state["registration_pending_user"] = created_user
+    except Exception as exc:
+        st.session_state["registration_error"] = str(exc)
+
+
+def register_complete_callback():
+    _perf_event("registration", "register_complete_btn")
+    st.session_state.pop("registration_error", None)
+    pending_user = st.session_state.get("registration_pending_user") or {}
+    try:
+        completed = platform.complete_registration(
+            pending_user.get("id"),
+            st.session_state.get("register_profile_username", ""),
+            st.session_state.get("register_profile_password", ""),
+            st.session_state.get("register_profile_confirm", ""),
+        )
+        st.session_state.pop("registration_pending_user", None)
+        set_authenticated_session(completed)
+    except Exception as exc:
+        st.session_state["registration_error"] = str(exc)
+
+
+def logout_callback():
+    _perf_event("authentication", "logout_btn")
+    clear_authenticated_session()
+
+
 def navigate_to(view_name):
+    _perf_event("navigation", f"navigate.{view_name}")
     view_aliases = {
         "workbench": "dashboard",
         "home": "dashboard",
@@ -442,7 +521,6 @@ def navigate_to(view_name):
     target_view = view_aliases.get(view_name, view_name)
     st.session_state["current_view"] = target_view
     st.session_state["page_mode"] = "workflow" if target_view == "modeling" else "home"
-    st.rerun()
 
 
 def require_user_login():
@@ -486,15 +564,14 @@ def require_user_login():
                                 key="auth_login_password",
                                 placeholder="输入登录密码",
                             )
-                            login_submitted = st.form_submit_button("登录平台", type="primary", use_container_width=True)
-                        if login_submitted:
-                            try:
-                                logged_in = platform.authenticate(login_name, password)
-                                set_authenticated_session(logged_in)
-                                st.success("登录成功。")
-                                st.rerun()
-                            except Exception as exc:
-                                st.error(str(exc))
+                            st.form_submit_button(
+                                "登录平台",
+                                type="primary",
+                                use_container_width=True,
+                                on_click=password_login_callback,
+                            )
+                        if st.session_state.get("auth_login_error"):
+                            st.error(st.session_state["auth_login_error"])
                     else:
                         phone = st.text_input("手机号", key="phone_login_phone", placeholder="输入已注册并认证的手机号")
                         send_col, code_col = st.columns([0.48, 0.52], gap="small")
@@ -510,14 +587,15 @@ def require_user_login():
                                     st.error(str(exc))
                         with code_col:
                             code = st.text_input("验证码", key="phone_login_code", placeholder="输入短信验证码")
-                        if st.button("登录平台", type="primary", key="phone_login_btn", use_container_width=True):
-                            try:
-                                logged_in = platform.authenticate_phone_code(phone, code)
-                                set_authenticated_session(logged_in)
-                                st.success("登录成功。")
-                                st.rerun()
-                            except Exception as exc:
-                                st.error(str(exc))
+                        st.button(
+                            "登录平台",
+                            type="primary",
+                            key="phone_login_btn",
+                            use_container_width=True,
+                            on_click=phone_login_callback,
+                        )
+                        if st.session_state.get("auth_login_error"):
+                            st.error(st.session_state["auth_login_error"])
                 with register_tab:
                     pending_user = st.session_state.get("registration_pending_user")
                     if not pending_user:
@@ -562,14 +640,16 @@ def require_user_login():
                                 except Exception as exc:
                                     st.error(str(exc))
                             code = st.text_input("邮箱验证码" if target_type == "email" else "验证码", key=f"register_{target_type}_code", placeholder="输入收到的验证码")
-                        if st.button("验证并创建账号", key="register_verify_create_btn", type="primary", use_container_width=True):
-                            try:
-                                created_user = platform.verify_register_code_and_create_user(target_type, target_value, code)
-                                st.session_state["registration_pending_user"] = created_user
-                                st.success(f"验证通过，您的启研账号：{created_user['account_id'].upper()}")
-                                st.rerun()
-                            except Exception as exc:
-                                st.error(str(exc))
+                        st.button(
+                            "验证并创建账号",
+                            key="register_verify_create_btn",
+                            type="primary",
+                            use_container_width=True,
+                            on_click=register_verify_callback,
+                            args=(target_type,),
+                        )
+                        if st.session_state.get("registration_error"):
+                            st.error(st.session_state["registration_error"])
                     else:
                         st.markdown(
                             f"""
@@ -582,17 +662,15 @@ def require_user_login():
                         username = st.text_input("用户名 / 昵称", key="register_profile_username", placeholder="设置用户名或昵称")
                         register_password = st.text_input("设置密码", type="password", key="register_profile_password", placeholder="至少 8 位")
                         confirm_password = st.text_input("确认密码", type="password", key="register_profile_confirm", placeholder="再次输入密码")
-                        if st.button("完成注册", key="register_complete_btn", type="primary", use_container_width=True):
-                            try:
-                                completed = platform.complete_registration(
-                                    pending_user["id"], username, register_password, confirm_password
-                                )
-                                st.session_state.pop("registration_pending_user", None)
-                                set_authenticated_session(completed)
-                                st.success("注册成功，请使用启研账号或邮箱登录。")
-                                st.rerun()
-                            except Exception as exc:
-                                st.error(str(exc))
+                        st.button(
+                            "完成注册",
+                            key="register_complete_btn",
+                            type="primary",
+                            use_container_width=True,
+                            on_click=register_complete_callback,
+                        )
+                        if st.session_state.get("registration_error"):
+                            st.error(st.session_state["registration_error"])
                 render_auth_card_footer("首次使用请先注册并完成邮箱验证。注册成功后，系统会生成专属启研账号，可用于后续登录。")
     st.stop()
 
@@ -731,7 +809,7 @@ def render_active_task_status():
         if not task_id or not current_user():
             return
         task = _perf_call(
-            "platform.get_task_for_user",
+            "active_task_dock.query",
             platform.get_task_for_user,
             task_id,
             current_user()["id"],
@@ -743,7 +821,7 @@ def render_active_task_status():
         st.markdown(f"**任务 #{task_id}：{status_text}**　进度 {task.get('progress', 0)}%")
         st.progress(int(task.get("progress", 0)) / 100)
         events = _perf_call(
-            "platform.list_task_events_for_user",
+            "task_events.query",
             platform.list_task_events_for_user,
             task_id,
             current_user()["id"],
@@ -758,7 +836,7 @@ def render_active_task_status():
                 render_dataframe(event_df[["event_type", "message", "progress", "created_at", "阶段耗时（秒）"]],
                                  key=f"active_task_events_{task_id}", height=240, hide_index=True)
     finally:
-        _perf_debug("render_active_task_status", started_at)
+        _perf_debug("active_task_dock.total", started_at)
 
 
 def render_active_task_dock():
@@ -809,6 +887,20 @@ def render_feedback_page():
     )
 
 
+def update_admin_feedback_callback():
+    selected = st.session_state.get("admin_feedback_row") or {}
+    st.session_state.pop("admin_feedback_error", None)
+    try:
+        platform.update_feedback(
+            selected.get("id"),
+            st.session_state.get("admin_feedback_status"),
+            st.session_state.get("admin_feedback_note", ""),
+        )
+        st.session_state["admin_feedback_message"] = "反馈状态已更新。"
+    except Exception as exc:
+        st.session_state["admin_feedback_error"] = str(exc)
+
+
 def render_admin_page():
     if current_user().get("role") != "admin":
         st.error("无权限访问。")
@@ -843,10 +935,15 @@ def render_admin_page():
             selected = st.selectbox("选择反馈", feedback_rows, format_func=lambda row: f"#{row['id']} {row['username']} - {row['status']}", key="admin_feedback_row")
             new_status = st.selectbox("处理状态", ["未读", "已读", "已处理"], index=["未读", "已读", "已处理"].index(selected["status"]), key="admin_feedback_status")
             note = st.text_area("管理员备注", value=selected.get("admin_note") or "", key="admin_feedback_note")
-            if st.button("更新反馈状态", key="admin_update_feedback"):
-                platform.update_feedback(selected["id"], new_status, note)
-                st.success("反馈状态已更新。")
-                st.rerun()
+            st.button(
+                "更新反馈状态",
+                key="admin_update_feedback",
+                on_click=update_admin_feedback_callback,
+            )
+            if st.session_state.get("admin_feedback_message"):
+                st.success(st.session_state["admin_feedback_message"])
+            if st.session_state.get("admin_feedback_error"):
+                st.error(st.session_state["admin_feedback_error"])
 
 
 def open_saved_model_external_validation(model_id):
@@ -950,11 +1047,19 @@ div[class*="st-key-sidebar_nav_"] div.stButton > button {{
             if item_id == "admin" and user.get("role") != "admin":
                 continue
             st.markdown(render_sidebar_item(item_id, label, icon_name, active_id), unsafe_allow_html=True)
-            if st.button(label, key=f"sidebar_nav_{item_id}", use_container_width=True):
-                navigate_to(SIDEBAR_VIEW_TO_CURRENT[item_id])
-        if st.button("退出登录", key="logout_btn", use_container_width=True):
-            clear_authenticated_session()
-            st.rerun()
+            st.button(
+                label,
+                key=f"sidebar_nav_{item_id}",
+                use_container_width=True,
+                on_click=navigate_to,
+                args=(SIDEBAR_VIEW_TO_CURRENT[item_id],),
+            )
+        st.button(
+            "退出登录",
+            key="logout_btn",
+            use_container_width=True,
+            on_click=logout_callback,
+        )
 
 
 def render_platform_navigation():
@@ -2154,7 +2259,7 @@ def active_training_job_is_pending(job=None):
     return bool(resolved_job and resolved_job.get("status") in {"queued", "running"})
 
 
-def load_training_job_result_into_session(job):
+def _load_training_job_result_into_session(job):
     user_id = current_user().get("id")
     job_id = job.get("job_id") if isinstance(job, dict) else job
     job = cloud_jobs.get_job_result_for_user(job_id, user_id) if job_id and user_id else None
@@ -2248,6 +2353,10 @@ def load_training_job_result_into_session(job):
     st.session_state["active_training_job_id"] = job["job_id"]
     mark_step_completed("training")
     return True
+
+
+def load_training_job_result_into_session(job):
+    return _perf_call("result.load", _load_training_job_result_into_session, job)
 
 
 def render_job_status(job_id, load_training_result=False):
@@ -3271,12 +3380,14 @@ def reset_workflow_session_state():
 
 
 def start_new_modeling_callback():
+    _perf_event("workflow_start", "dashboard.start_new_modeling")
     reset_workflow_session_state()
     st.session_state["current_view"] = "modeling"
     st.session_state["page_mode"] = "workflow"
 
 
 def continue_active_task_callback(job_id, status, platform_task_id=None):
+    _perf_event("workflow_continue", "dashboard.continue_active_task")
     user_id = current_user().get("id")
     job = cloud_jobs.get_job_for_user(job_id, user_id) if user_id else None
     if not job:
@@ -3630,15 +3741,6 @@ def go_to_step(step_idx, validate_prior=True):
         old_index=old_idx,
         new_index=new_idx,
     )
-    _workflow_debug(
-        "GO_TO_STEP_BEFORE_RERUN",
-        step_id=target_step_id,
-        requested_index=step_idx,
-        validate_prior=validate_prior,
-        old_index=old_idx,
-        new_index=new_idx,
-    )
-    st.rerun()
 
 
 def handle_step_query_param():
@@ -3660,6 +3762,7 @@ def return_home():
 
 
 def workflow_return_home_callback():
+    _perf_event("navigation", "workflow.return_home")
     st.session_state["current_view"] = "dashboard"
     st.session_state["page_mode"] = "home"
 
@@ -3812,6 +3915,7 @@ def validate_step(step_id):
 
 
 def workflow_next_callback():
+    _perf_event("workflow_navigation", "workflow.next")
     step = current_step()
     step_id = step["id"]
     ok, message = validate_step(step_id)
@@ -3826,6 +3930,7 @@ def workflow_next_callback():
 
 
 def workflow_prev_callback():
+    _perf_event("workflow_navigation", "workflow.previous")
     if st.session_state.get("task_mode") == "quick" and st.session_state.get("quick_execution_path") == "auto":
         return
     current_index = st.session_state.get("current_step_idx", 0)
@@ -3835,6 +3940,7 @@ def workflow_prev_callback():
 
 
 def workflow_jump_callback(target_idx):
+    _perf_event("workflow_navigation", "workflow.jump")
     if st.session_state.get("task_mode") == "quick" and st.session_state.get("quick_execution_path") == "auto":
         target_step_id = active_steps()[target_idx]["id"]
         job = get_active_quick_training_job()
@@ -3851,6 +3957,7 @@ def workflow_jump_callback(target_idx):
 
 
 def workflow_skip_callback():
+    _perf_event("workflow_navigation", "workflow.skip")
     step = current_step()
     step_id = step["id"]
     if not step.get("optional"):
@@ -3864,6 +3971,7 @@ def workflow_skip_callback():
 
 
 def workflow_reset_callback():
+    _perf_event("workflow_reset", "workflow.reset")
     if (
         st.session_state.get("task_mode") == "quick"
         and st.session_state.get("quick_execution_path") == "auto"
@@ -3879,6 +3987,7 @@ def workflow_reset_callback():
 
 
 def workflow_return_task_callback():
+    _perf_event("workflow_navigation", "workflow.return_task")
     st.session_state["task_locked"] = False
     set_current_step_state(
         active_step_index_by_id("task"),
@@ -3915,12 +4024,10 @@ def go_prev():
 
 def skip_step():
     workflow_skip_callback()
-    st.rerun()
 
 
 def reset_analysis():
     workflow_reset_callback()
-    st.rerun()
 
 
 def can_jump_to(idx):
@@ -4127,11 +4234,11 @@ def query_dashboard_active_quick_job():
 
 def timed_dashboard_image_data_uri(path_str):
     asset_name = Path(path_str).name or "unknown"
-    return _perf_call(f"image_data_uri.dashboard.{asset_name}", image_data_uri, path_str)
+    return _perf_call(f"dashboard.image.{asset_name}", image_data_uri, path_str)
 
 
 def render_home_page():
-    active_job = _perf_call("query_active_tasks_jobs", query_dashboard_active_quick_job)
+    active_job = _perf_call("dashboard.active_job_query", query_dashboard_active_quick_job)
     dashboard_renderer = render_dashboard_home_page
     dashboard_parameters = inspect.signature(dashboard_renderer).parameters
     if "active_job" not in dashboard_parameters:
@@ -4149,6 +4256,7 @@ def render_home_page():
 
 
 def handle_task_mode_change():
+    _perf_event("task_mode_change", "task_mode_label")
     selected_label = st.session_state.get("task_mode_label")
     labels = [cfg["name"] for cfg in TASK_MODES.values()]
     keys = list(TASK_MODES.keys())
@@ -4189,6 +4297,7 @@ def handle_task_mode_change():
 
 
 def confirm_task_and_continue():
+    _perf_event("workflow_navigation", "task.confirm")
     step = current_step()
     _workflow_debug("TASK_CONFIRM_CALLBACK", step_id=step["id"])
     _workflow_debug("CONFIRM_TASK_START", step_id=step["id"])
@@ -4206,6 +4315,7 @@ def confirm_task_and_continue():
 
 
 def confirm_upload_and_continue():
+    _perf_event("workflow_navigation", "upload.confirm")
     ok, message = validate_step("upload")
     if not ok:
         st.session_state["step_errors"]["upload"] = message
@@ -4219,6 +4329,7 @@ def confirm_upload_and_continue():
 
 
 def quick_manual_path_callback():
+    _perf_event("quick_path_change", "quick.manual")
     quick_job = get_active_quick_training_job()
     if active_training_job_is_pending(quick_job):
         st.session_state["step_errors"]["upload"] = "快速建模任务已提交，执行期间不能切换到手动配置。"
@@ -4232,6 +4343,7 @@ def quick_manual_path_callback():
 
 
 def quick_return_dashboard_callback():
+    _perf_event("navigation", "quick.return_dashboard")
     st.session_state["current_view"] = "dashboard"
     st.session_state["page_mode"] = "home"
 
@@ -4361,7 +4473,7 @@ def render_workflow_page():
     )
     _workflow_debug("BEFORE_WORKFLOW_SHELL", step_id=step_id)
     _perf_call(
-        "render_workflow_shell",
+        "workflow.shell",
         render_workflow_shell,
         brand_logo_html=mascot_img_html("mascot-logo"),
         brand_name=APP_NAME,
@@ -4380,7 +4492,7 @@ def render_workflow_page():
         **active_task_renderer_kwargs,
         render_privacy_notice_func=render_privacy_notice if step_id == "omics_upload" else None,
         render_current_step_func=lambda: render_current_step_safely(
-            lambda: _perf_call("render_current_step_page", render_current_step_page, step_id)
+            lambda: _perf_call("workflow.current_step", render_current_step_page, step_id)
         ),
         on_prev=workflow_prev_callback,
         on_primary=primary_action,
@@ -4788,6 +4900,7 @@ def run_quick_medical_analysis(target_col):
                 st.success("一键快速医学建模完成。")
                 st.info(f"Word 报告暂未生成: {report_exc}")
             go_to_step(active_step_index_by_id("report"), validate_prior=False)
+            st.rerun()
     except Exception as exc:
         task_stage("任务失败", str(exc)[:300], 100, status="failed", error_message=str(exc)[:500])
         st.error(f"一键快速医学建模失败: {exc}")
@@ -4932,7 +5045,6 @@ def render_upload_page():
                     record_feature_use("数据上传", "读取文件", "数据上传", {"filename": uploaded_file.name, "sheet": selected_sheet})
                     encoding_note = f"，编码 {df.attrs.get('source_encoding')}" if df.attrs.get("source_encoding") else ""
                     st.success(f"已读取 {uploaded_file.name}" + (f" / {selected_sheet}" if selected_sheet else "") + encoding_note)
-                    st.rerun()
             except Exception as exc:
                 st.error(f"读取文件失败: {exc}")
                 st.exception(exc)
@@ -5026,7 +5138,6 @@ def render_upload_page():
                             ensure_platform_task()
                             task_stage("文件读取完成", f"已纵向合并 {len(uploaded_files)} 个文件。", 10)
                             st.success("纵向合并完成。")
-                            st.rerun()
                 with merge_tabs[1]:
                     key_columns = st.multiselect("选择 key column", options=common_cols, key="horizontal_key_columns")
                     if st.button("按 key column 横向合并", key="btn_horizontal_merge"):
@@ -5044,7 +5155,6 @@ def render_upload_page():
                             ensure_platform_task()
                             task_stage("文件读取完成", f"已按键合并 {len(uploaded_files)} 个文件。", 10)
                             st.success("横向合并完成。")
-                            st.rerun()
             except Exception as exc:
                 st.error(f"多文件处理失败: {exc}")
                 st.exception(exc)
@@ -5127,7 +5237,6 @@ def render_omics_upload_page():
             mark_step_completed("omics_upload")
             st.success(f"已读取 {uploaded_file.name}")
             request_scroll_to_top()
-            st.rerun()
         except Exception as exc:
             st.error(f"读取组学文件失败: {exc}")
             st.exception(exc)
@@ -6490,7 +6599,6 @@ def render_qc_page():
                         st.session_state["transpose_config"] = None
                         st.session_state["pre_transpose_df"] = None
                         refresh_dataframe_metadata(original, "原始数据 raw_df")
-                        st.rerun()
             except Exception as exc:
                 st.error(f"转置失败: {exc}")
                 st.exception(exc)
@@ -7042,16 +7150,13 @@ def render_candidate_features_page():
     if q1.button("全选可用特征", key="candidate_select_all", use_container_width=True):
         st.session_state["candidate_features"] = list(available_features)
         st.session_state["candidate_features_editor"] = list(available_features)
-        st.rerun()
     if q2.button("清空候选特征", key="candidate_clear_all", use_container_width=True):
         st.session_state["candidate_features"] = []
         st.session_state["candidate_features_editor"] = []
-        st.rerun()
     auto_features = [col for col in st.session_state.get("candidate_auto_features", []) if col in available_features]
     if q3.button("恢复自动筛选结果", key="candidate_restore_auto", use_container_width=True, disabled=not bool(auto_features)):
         st.session_state["candidate_features"] = auto_features
         st.session_state["candidate_features_editor"] = auto_features
-        st.rerun()
 
     editor_default = [col for col in st.session_state.get("candidate_features", []) if col in available_features and col != target_col]
     if "candidate_features_editor" not in st.session_state:
@@ -9008,19 +9113,19 @@ def render_current_step_page(step_id):
 
 
 def _main_impl():
-    print("=== MAIN START ===")
     _workflow_debug("MAIN_START")
-    _perf_call("platform.initialize_database", platform.initialize_database)
-    _perf_call("job_service.init_jobs_db", job_service.init_jobs_db)
-    _perf_call("inject_css", inject_css)
+    _perf_call("runtime_config", get_runtime_config)
+    _perf_call("database.initialize", platform.initialize_database)
+    _perf_call("jobs_database.initialize", job_service.init_jobs_db)
+    _perf_call("css.total", inject_css)
     require_app_password()
     init_session_state()
     if "chinese_font_checked" not in st.session_state:
         st.session_state["chinese_font_name"] = configure_matplotlib_chinese_font()
         st.session_state["chinese_font_checked"] = True
-    _perf_call("require_user_login", require_user_login)
+    _perf_call("login.check", require_user_login)
     _workflow_debug("BEFORE_PLATFORM_NAVIGATION")
-    if _perf_call("render_platform_navigation", render_platform_navigation):
+    if _perf_call("sidebar.render", render_platform_navigation):
         _workflow_debug("AFTER_PLATFORM_NAVIGATION", navigation_handled=True)
         _workflow_debug("MAIN_RETURN", route=st.session_state.get("current_view"))
         return
@@ -9033,26 +9138,24 @@ def _main_impl():
     st.markdown('<div id="app-top-anchor"></div>', unsafe_allow_html=True)
     scroll_to_top_if_needed()
     if st.session_state.get("page_mode") == "home":
-        _perf_call("dashboard.render", render_home_page)
+        _perf_call("dashboard.total", render_home_page)
         _workflow_debug("MAIN_RETURN", route="home")
         return
-    print("=== BEFORE WORKFLOW ===")
     _workflow_debug("BEFORE_WORKFLOW")
-    _perf_call("render_workflow_page", render_workflow_page)
-    print("=== AFTER WORKFLOW ===")
+    _perf_call("workflow.total", render_workflow_page)
     _workflow_debug("AFTER_WORKFLOW")
     _workflow_debug("MAIN_END")
 
 
 def main():
-    run_id = uuid.uuid4().hex[:12]
-    run_token = _PERF_RUN_ID.set(run_id)
+    run_id = st.session_state.pop("_perf_next_run_id", None) or uuid.uuid4().hex[:12]
+    run_token = perf_service.set_run_id(run_id)
     started_at = time.perf_counter()
     try:
         return _main_impl()
     finally:
         _perf_debug("MAIN_TOTAL", started_at, run_id=run_id)
-        _PERF_RUN_ID.reset(run_token)
+        perf_service.reset_run_id(run_token)
 
 
 if __name__ == "__main__":

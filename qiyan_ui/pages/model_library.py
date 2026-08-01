@@ -60,10 +60,18 @@ def render_model_library_page_ui(
             st.write(feature_columns)
         c1, c2 = st.columns(2)
         with c1:
-            if st.button("用于外部验证", key="model_library_use_external", type="primary"):
-                open_external_validation_func(selected["model_id"])
+            st.button(
+                "用于外部验证",
+                key="model_library_use_external",
+                type="primary",
+                on_click=open_external_validation_func,
+                args=(selected["model_id"],),
+            )
         with c2:
-            if st.button("停用模型记录", key="model_library_deactivate"):
-                deactivate_model_func(selected["model_id"], user_id=user.get("id"), is_admin=False)
-                st.success("模型记录已停用。")
-                st.rerun()
+            st.button(
+                "停用模型记录",
+                key="model_library_deactivate",
+                on_click=deactivate_model_func,
+                args=(selected["model_id"],),
+                kwargs={"user_id": user.get("id"), "is_admin": False},
+            )

@@ -121,8 +121,13 @@ def render_dashboard_hero_native(
 
 def render_onboarding_navigation_button(navigate_to_func):
     with st.container(key="onboarding_navigation_button"):
-        if st.button("查看新手引导", key="dashboard_onboarding_guide", use_container_width=True):
-            navigate_to_func("guide")
+        st.button(
+            "查看新手引导",
+            key="dashboard_onboarding_guide",
+            use_container_width=True,
+            on_click=navigate_to_func,
+            args=("guide",),
+        )
 
 
 def render_home_page(
