@@ -3288,6 +3288,7 @@ def continue_active_task_callback(job_id, status, platform_task_id=None):
     if platform_task_id and not platform.task_belongs_to_user(platform_task_id, user_id):
         st.session_state["quick_worker_error"] = "任务不存在或无权访问。"
         return
+    clear_all_data()
     st.session_state["active_training_job_id"] = job_id
     st.session_state["active_platform_task_id"] = platform_task_id
     st.session_state["workflow_run_id"] = config.get("workflow_run_id") or str(uuid.uuid4())
@@ -3297,7 +3298,14 @@ def continue_active_task_callback(job_id, status, platform_task_id=None):
     st.session_state["quick_execution_path"] = "auto"
     st.session_state["current_view"] = "modeling"
     st.session_state["page_mode"] = "workflow"
-    target_step = "report" if status == "success" else "training"
+    st.session_state["completed_steps"].update(
+        {"task", "upload", "medical_config", "missing"}
+    )
+    target_step = "training"
+    if status == "success" and load_training_job_result_into_session(job):
+        st.session_state["skipped_steps"].add("external")
+        st.session_state["external_validation_choice"] = "暂不使用，仅基于当前训练/测试数据生成报告"
+        target_step = "report"
     quick_step_ids = TASK_MODES["quick"]["steps"]
     st.session_state["current_step_idx"] = quick_step_ids.index(target_step)
 
@@ -4168,6 +4176,13 @@ def handle_task_mode_change():
     _workflow_debug("BEFORE_CLEAR_ANALYSIS_RESULTS", step_id="task", mapped_task_mode=selected_key)
     clear_analysis_results()
     _workflow_debug("AFTER_CLEAR_ANALYSIS_RESULTS", step_id="task", mapped_task_mode=selected_key)
+    st.session_state["completed_steps"] = set()
+    st.session_state["skipped_steps"] = set()
+    st.session_state["step_errors"] = {}
+    st.session_state["active_training_job_id"] = None
+    st.session_state["active_platform_task_id"] = None
+    st.session_state["task_locked"] = False
+    st.session_state["workflow_run_id"] = str(uuid.uuid4())
     st.session_state["task_mode"] = selected_key
     _workflow_debug("BEFORE_TASK_GO_TO_STEP", step_id="task", requested_index=0)
     set_current_step_state(0, validate_prior=False)
