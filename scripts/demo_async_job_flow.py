@@ -16,7 +16,7 @@ if str(ROOT) not in sys.path:
 os.environ.setdefault("APP_DB_PATH", str(ROOT / "test_outputs" / "async_job_demo.db"))
 
 from cloud_app.jobs import create_external_validation_job, create_report_generation_job, create_training_job, get_job_internal as get_job
-from services import auth_service, job_service
+from services import auth_service, job_service, storage_service
 from school_worker.worker import run_once
 
 
@@ -98,7 +98,7 @@ def main() -> None:
     print("created training job:", training_job["job_id"])
     training_done = run_until_done(training_job["job_id"], "training")
     print("training status:", training_done["status"])
-    training_result = json.loads(Path(training_done["result_json_path"]).read_text(encoding="utf-8"))
+    training_result = json.loads(storage_service.resolve_storage_reference(training_done["result_json_path"]).read_text(encoding="utf-8"))
     model_id = training_result["saved_model"]["model_id"]
     print("saved model:", model_id)
 
@@ -110,7 +110,7 @@ def main() -> None:
     print("created report job:", report_job["job_id"])
     report_done = run_until_done(report_job["job_id"], "report_generation")
     print("report status:", report_done["status"])
-    report_result = json.loads(Path(report_done["result_json_path"]).read_text(encoding="utf-8"))
+    report_result = json.loads(storage_service.resolve_storage_reference(report_done["result_json_path"]).read_text(encoding="utf-8"))
     print("word report:", report_result["word_report_path"])
     print("excel report:", report_result["excel_report_path"])
 
@@ -124,7 +124,7 @@ def main() -> None:
     print("created external validation job:", external_job["job_id"])
     external_done = run_until_done(external_job["job_id"], "external_validation")
     print("external status:", external_done["status"])
-    external_result = json.loads(Path(external_done["result_json_path"]).read_text(encoding="utf-8"))
+    external_result = json.loads(storage_service.resolve_storage_reference(external_done["result_json_path"]).read_text(encoding="utf-8"))
     print("external metrics:", json.dumps(external_result["metrics"], ensure_ascii=False, indent=2))
     print("outputs:", out_dir)
 

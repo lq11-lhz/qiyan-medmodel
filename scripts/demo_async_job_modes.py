@@ -16,7 +16,7 @@ if str(ROOT) not in sys.path:
 os.environ.setdefault("APP_DB_PATH", str(ROOT / "test_outputs" / "async_job_modes.db"))
 
 from cloud_app.jobs import create_external_validation_job, create_report_generation_job, create_training_job, get_job_internal as get_job
-from services import auth_service, job_service
+from services import auth_service, job_service, storage_service
 from school_worker.worker import run_once
 
 
@@ -69,7 +69,7 @@ def create_and_run_training(user_id: int, input_path: Path, features: list[str],
     print(mode, done["status"], done["job_id"])
     if done["status"] != "success":
         raise RuntimeError(done.get("error_message"))
-    return done, json.loads(Path(done["result_json_path"]).read_text(encoding="utf-8"))
+    return done, json.loads(storage_service.resolve_storage_reference(done["result_json_path"]).read_text(encoding="utf-8"))
 
 
 def main() -> None:

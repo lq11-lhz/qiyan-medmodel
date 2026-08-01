@@ -25,27 +25,23 @@ def ensure_docx_available() -> None:
 def _read_json(path: str | Path | None) -> dict[str, Any]:
     if not path:
         return {}
-    p = Path(path)
-    if not p.exists():
-        return {}
+    p = storage_service.resolve_storage_reference(path)
     return json.loads(p.read_text(encoding="utf-8"))
 
 
 def _read_csv(path: str | Path | None) -> pd.DataFrame | None:
     if not path:
         return None
-    p = Path(path)
-    if not p.exists():
-        return None
+    p = storage_service.resolve_storage_reference(path)
     return pd.read_csv(p)
 
 
 def _load_training_payload(training_job: dict[str, Any]) -> tuple[dict[str, Any], dict[str, Any]]:
     summary = _read_json(training_job.get("result_json_path"))
     bundle_path = summary.get("result_bundle_path")
-    if not bundle_path or not Path(bundle_path).exists():
+    if not bundle_path:
         raise ValueError("Training job result bundle is missing; cannot generate full report.")
-    bundle = joblib.load(bundle_path)
+    bundle = joblib.load(storage_service.resolve_storage_reference(bundle_path))
     return summary, bundle
 
 
@@ -92,7 +88,7 @@ def generate_full_report_for_job(report_job: dict[str, Any]) -> dict[str, Any]:
     )
     external_metrics = external_summary.get("metrics") if external_summary else None
 
-    output_dir = Path(report_job["output_dir"])
+    output_dir = storage_service.resolve_storage_reference(report_job["output_dir"])
     output_dir.mkdir(parents=True, exist_ok=True)
     word_path = output_dir / "QiYan_MedModel_Report.docx"
     excel_path = output_dir / "QiYan_MedModel_Results.xlsx"
@@ -154,10 +150,10 @@ def generate_full_report_for_job(report_job: dict[str, Any]) -> dict[str, Any]:
         "task_type": "report_generation",
         "training_job_id": training_job_id,
         "external_validation_job_id": config.get("external_validation_job_id"),
-        "word_report_path": word_stored.local_path,
+        "word_report_path": word_stored.storage_uri,
         "word_report_storage_uri": word_stored.storage_uri,
         "word_report_download_url": word_stored.download_url,
-        "excel_report_path": excel_stored.local_path,
+        "excel_report_path": excel_stored.storage_uri,
         "excel_report_storage_uri": excel_stored.storage_uri,
         "excel_report_download_url": excel_stored.download_url,
     }

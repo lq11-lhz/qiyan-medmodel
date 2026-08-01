@@ -2017,6 +2017,16 @@ def report_meta(path, figure_paths=None):
     }
 
 
+def create_report_output_dir(label="report"):
+    user_id = current_user().get("id")
+    if not user_id:
+        raise ValueError("请先登录后再生成报告。")
+    info = storage_service.build_job_output_dir(
+        user_id=user_id, job_id=f"{label}_{uuid.uuid4().hex}"
+    )
+    return Path(info["local_path"])
+
+
 def persist_training_dataframe_for_job(df, user_id, job_prefix="training"):
     temp_job_id = f"{job_prefix}_{uuid.uuid4().hex}"
     folder = Path(storage_service.build_job_output_dir(user_id=user_id, job_id=temp_job_id)["local_path"])
@@ -2155,14 +2165,24 @@ def load_training_job_result_into_session(job):
     if platform_task_id and not platform.task_belongs_to_user(platform_task_id, user_id):
         st.info("任务不存在或无权访问。")
         return False
-    result_path = job.get("result_json_path")
-    if not result_path or not os.path.exists(result_path):
+    result_reference = job.get("result_json_path")
+    if not result_reference:
         st.info("训练 job 已完成，但结果摘要文件暂未找到。")
         return False
+    try:
+        result_path = storage_service.resolve_storage_reference(result_reference)
+    except storage_service.StorageReferenceError as exc:
+        st.info(str(exc))
+        return False
     summary = json.loads(Path(result_path).read_text(encoding="utf-8"))
-    bundle_path = summary.get("result_bundle_path")
-    if not bundle_path or not os.path.exists(bundle_path):
+    bundle_reference = summary.get("result_bundle_path")
+    if not bundle_reference:
         st.info("训练 job 已完成，但结果 bundle 暂未找到。")
+        return False
+    try:
+        bundle_path = storage_service.resolve_storage_reference(bundle_reference)
+    except storage_service.StorageReferenceError as exc:
+        st.info(str(exc))
         return False
     bundle = joblib.load(bundle_path)
     result = bundle["result"]
@@ -2251,23 +2271,32 @@ def render_job_status(job_id, load_training_result=False):
         st.info("学校服务器 worker 正在执行计算。")
     elif job["status"] == "success":
         st.success("任务执行成功。")
-        if job.get("result_json_path") and os.path.exists(job["result_json_path"]):
+        if job.get("result_json_path"):
             with st.expander("查看任务结果摘要", expanded=False):
                 try:
-                    result_payload = json.loads(Path(job["result_json_path"]).read_text(encoding="utf-8"))
+                    result_path = storage_service.resolve_storage_reference(job["result_json_path"])
+                    result_payload = json.loads(result_path.read_text(encoding="utf-8"))
                     st.json(result_payload)
-                except Exception:
+                except (storage_service.StorageReferenceError, OSError, ValueError, json.JSONDecodeError):
                     result_payload = {}
-                    st.write(job["result_json_path"])
+                    st.info("任务结果文件不可用。")
             word_path = result_payload.get("word_report_path") or job.get("report_path")
             excel_path = result_payload.get("excel_report_path")
             d1, d2 = st.columns(2)
-            if word_path and os.path.exists(word_path):
-                with open(word_path, "rb") as file:
-                    d1.download_button("下载 Word 报告", data=file, file_name=os.path.basename(word_path), mime="application/vnd.openxmlformats-officedocument.wordprocessingml.document", use_container_width=True, key=f"download_word_{job_id}")
-            if excel_path and os.path.exists(excel_path):
-                with open(excel_path, "rb") as file:
-                    d2.download_button("下载 Excel 结果", data=file, file_name=os.path.basename(excel_path), mime="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet", use_container_width=True, key=f"download_excel_{job_id}")
+            try:
+                resolved_word = storage_service.resolve_storage_reference(word_path) if word_path else None
+            except storage_service.StorageReferenceError:
+                resolved_word = None
+            try:
+                resolved_excel = storage_service.resolve_storage_reference(excel_path) if excel_path else None
+            except storage_service.StorageReferenceError:
+                resolved_excel = None
+            if resolved_word:
+                with resolved_word.open("rb") as file:
+                    d1.download_button("下载 Word 报告", data=file, file_name=resolved_word.name, mime="application/vnd.openxmlformats-officedocument.wordprocessingml.document", use_container_width=True, key=f"download_word_{job_id}")
+            if resolved_excel:
+                with resolved_excel.open("rb") as file:
+                    d2.download_button("下载 Excel 结果", data=file, file_name=resolved_excel.name, mime="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet", use_container_width=True, key=f"download_excel_{job_id}")
         if load_training_result and not st.session_state.get("training_completed"):
             if load_training_job_result_into_session(job):
                 st.rerun()
@@ -4716,8 +4745,7 @@ def run_quick_medical_analysis(target_col):
             st.session_state["external_validation_choice"] = "暂不使用，仅基于当前训练/测试数据生成报告"
             st.session_state["external_validation_result"] = {"status": "skipped", "message": "快速建模默认不使用外部验证集。"}
 
-            output_dir = "outputs/results"
-            os.makedirs(output_dir, exist_ok=True)
+            output_dir = create_report_output_dir("quick_report")
             doc_path = os.path.join(output_dir, f"{EXPORT_PREFIX}_Report_{time.strftime('%Y%m%d_%H%M')}.docx")
             try:
                 generate_word_report(
@@ -4733,14 +4761,15 @@ def run_quick_medical_analysis(target_col):
                     report_title=REPORT_TITLE,
                     logo_path=str(MASCOT_PATH) if MASCOT_PATH.exists() else None,
                 )
-                st.session_state["word_report_path"] = doc_path
+                word_report_uri = storage_service.to_storage_uri(doc_path)
+                st.session_state["word_report_path"] = word_report_uri
                 task_stage("报告生成完成", "快速建模 Word 报告已生成。", 100, status="succeeded",
-                           report_path=doc_path, result_dir=output_dir, exported_report=1)
+                           report_path=word_report_uri, result_dir=storage_service.to_storage_uri(output_dir), exported_report=1)
                 record_feature_use("报告导出", "生成 Word 报告", "报告导出")
-                st.success(f"一键快速医学建模完成，已生成 Word 报告: {doc_path}")
+                st.success(f"一键快速医学建模完成，已生成 Word 报告：{Path(doc_path).name}")
             except Exception as report_exc:
                 task_stage("模型训练完成", f"模型已完成，Word 报告暂未生成：{report_exc}", 90, status="succeeded",
-                           result_dir=output_dir)
+                           result_dir=storage_service.to_storage_uri(output_dir))
                 st.success("一键快速医学建模完成。")
                 st.info(f"Word 报告暂未生成: {report_exc}")
             go_to_step(active_step_index_by_id("report"), validate_prior=False)
@@ -8602,8 +8631,7 @@ def render_export_page():
         return
     st.session_state["has_results"] = True
     st.session_state["report_ready"] = True
-    output_dir = "outputs/results"
-    os.makedirs(output_dir, exist_ok=True)
+    output_dir = None
 
     st.markdown("### 报告摘要")
     df_for_summary = st.session_state.get("clean_df") if st.session_state.get("clean_df") is not None else st.session_state.get("raw_df")
@@ -8687,6 +8715,7 @@ def render_export_page():
         st.success(f"报告生成任务已提交，Job ID：{report_job['job_id']}。请由 school_worker 执行。")
         render_job_status(report_job["job_id"], load_training_result=False)
         return
+        output_dir = create_report_output_dir("analysis_report")
         steps = [
             "收集分析状态", "整理数据质控结果", "写入模型训练方法", "写入医学指标和阈值结果", "导出 ROC / PR / 校准 / DCA 图片",
             "写入 TopK 搜索结果", "写入外部验证结果", "生成 Word 文件", "生成 Excel 结果", "完成"
@@ -8772,9 +8801,9 @@ def render_export_page():
                         report_title=REPORT_TITLE,
                         logo_path=str(MASCOT_PATH) if MASCOT_PATH.exists() else None,
                     )
-                    st.session_state["word_report_path"] = doc_path
+                    st.session_state["word_report_path"] = storage_service.to_storage_uri(doc_path)
                     st.session_state["word_report_meta"] = report_meta(doc_path, figure_paths)
-                    task_stage("报告生成完成", "Word 医学分析报告生成完成。", 97, report_path=doc_path, exported_report=1)
+                    task_stage("报告生成完成", "Word 医学分析报告生成完成。", 97, report_path=st.session_state["word_report_path"], exported_report=1)
                 elif label == "生成 Excel 结果":
                     excel_name = f"{EXPORT_PREFIX}_Results_{time.strftime('%Y%m%d_%H%M')}.xlsx"
                     excel_path = os.path.join(output_dir, excel_name)
@@ -8797,10 +8826,10 @@ def render_export_page():
                         topk_compare_df=st.session_state.get("topk_compare_df"),
                         external_predictions_df=st.session_state.get("external_predictions_df"),
                     )
-                    st.session_state["excel_report_path"] = excel_path
+                    st.session_state["excel_report_path"] = storage_service.to_storage_uri(excel_path)
                     st.session_state["excel_report_meta"] = report_meta(excel_path)
             task_stage("报告生成完成", "Word 与 Excel 结果文件生成完成。", 100, status="succeeded",
-                       report_path=st.session_state.get("word_report_path"), result_dir=output_dir, exported_report=1)
+                       report_path=st.session_state.get("word_report_path"), result_dir=storage_service.to_storage_uri(output_dir), exported_report=1)
             st.success("报告生成完成。")
         except Exception as exc:
             task_stage("任务失败", f"报告生成失败：{exc}"[:300], 100, status="failed", error_message=str(exc)[:500])
@@ -8824,12 +8853,20 @@ def render_export_page():
             unsafe_allow_html=True,
         )
         d1, d2 = st.columns(2)
-        if word_path and os.path.exists(word_path):
-            with open(word_path, "rb") as file:
-                d1.download_button("下载 Word 医学分析报告", data=file, file_name=os.path.basename(word_path), mime="application/vnd.openxmlformats-officedocument.wordprocessingml.document", use_container_width=True)
-        if excel_path and os.path.exists(excel_path):
-            with open(excel_path, "rb") as file:
-                d2.download_button("下载 Excel 结果文件", data=file, file_name=os.path.basename(excel_path), mime="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet", use_container_width=True)
+        try:
+            resolved_word = storage_service.resolve_storage_reference(word_path) if word_path else None
+        except storage_service.StorageReferenceError:
+            resolved_word = None
+        try:
+            resolved_excel = storage_service.resolve_storage_reference(excel_path) if excel_path else None
+        except storage_service.StorageReferenceError:
+            resolved_excel = None
+        if resolved_word:
+            with resolved_word.open("rb") as file:
+                d1.download_button("下载 Word 医学分析报告", data=file, file_name=resolved_word.name, mime="application/vnd.openxmlformats-officedocument.wordprocessingml.document", use_container_width=True)
+        if resolved_excel:
+            with resolved_excel.open("rb") as file:
+                d2.download_button("下载 Excel 结果文件", data=file, file_name=resolved_excel.name, mime="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet", use_container_width=True)
 
 def render_current_step_safely(render_func):
     try:

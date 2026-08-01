@@ -56,9 +56,7 @@ def _write_json(path: Path, payload: dict[str, Any]) -> None:
 
 
 def _load_dataframe(path: str) -> pd.DataFrame:
-    if str(path).startswith("local://"):
-        path = storage_service.download_file(path)
-    p = Path(path)
+    p = storage_service.resolve_storage_reference(path)
     if p.suffix.lower() in {".joblib", ".pkl", ".pickle"}:
         return joblib.load(p)
     if p.suffix.lower() in {".xlsx", ".xls"}:
@@ -86,7 +84,7 @@ def _df_to_csv(df: pd.DataFrame | None, path: Path) -> str | None:
         return None
     path.parent.mkdir(parents=True, exist_ok=True)
     df.to_csv(path, index=False, encoding="utf-8-sig")
-    return str(path)
+    return storage_service.to_storage_uri(path)
 
 
 def _artifact_metrics(artifact: dict[str, Any] | None) -> dict[str, Any]:
@@ -100,7 +98,7 @@ def execute_training_job(job: dict[str, Any]) -> dict[str, Any]:
     config = job.get("config") or {}
     user_id = int(job["user_id"])
     job_id = job["job_id"]
-    output_dir = Path(storage_service.download_file(job["output_dir"]) if str(job["output_dir"]).startswith("local://") else job["output_dir"])
+    output_dir = storage_service.resolve_storage_reference(job["output_dir"])
     output_dir.mkdir(parents=True, exist_ok=True)
     df = _load_dataframe(job["input_file_path"])
     data_hash = job_service.file_sha256(job["input_file_path"])
@@ -199,7 +197,7 @@ def execute_training_job(job: dict[str, Any]) -> dict[str, Any]:
         "final_selection_reason": result.get("final_selection_reason"),
         "advanced_feature_search": result.get("advanced_feature_search"),
         "topk_selection": result.get("topk_selection"),
-        "result_bundle_path": str(result_bundle_path),
+        "result_bundle_path": storage_service.to_storage_uri(result_bundle_path),
         "saved_model": saved_model,
         "metrics": _best_row(metrics_df),
     }
@@ -207,7 +205,7 @@ def execute_training_job(job: dict[str, Any]) -> dict[str, Any]:
     _write_json(result_json_path, summary)
     cloud_jobs.register_result_internal(
         job_id,
-        result_json_path=str(result_json_path),
+        result_json_path=storage_service.to_storage_uri(result_json_path),
         model_artifact_path=(saved_model or {}).get("model_artifact_path"),
     )
     return summary
@@ -226,7 +224,7 @@ def _prediction_scores(model, X: pd.DataFrame) -> np.ndarray | None:
 
 def execute_external_validation_job(job: dict[str, Any]) -> dict[str, Any]:
     config = job.get("config") or {}
-    output_dir = Path(storage_service.download_file(job["output_dir"]) if str(job["output_dir"]).startswith("local://") else job["output_dir"])
+    output_dir = storage_service.resolve_storage_reference(job["output_dir"])
     output_dir.mkdir(parents=True, exist_ok=True)
     model_id = config.get("model_id")
     if not model_id:
@@ -312,14 +310,15 @@ def execute_external_validation_job(job: dict[str, Any]) -> dict[str, Any]:
         "metrics": metrics,
         "predictions_path": predictions_path,
         "roc_curve_path": roc_csv,
-        "report_path": str(report_path),
+        "metrics_path": storage_service.to_storage_uri(metrics_path),
+        "report_path": storage_service.to_storage_uri(report_path),
     }
     result_json_path = output_dir / "result.json"
     _write_json(result_json_path, summary)
     cloud_jobs.register_result_internal(
         job["job_id"],
-        result_json_path=str(result_json_path),
-        report_path=str(report_path),
+        result_json_path=storage_service.to_storage_uri(result_json_path),
+        report_path=storage_service.to_storage_uri(report_path),
     )
     return summary
 
@@ -327,7 +326,9 @@ def execute_external_validation_job(job: dict[str, Any]) -> dict[str, Any]:
 def execute_report_generation_job(job: dict[str, Any]) -> dict[str, Any]:
     cloud_jobs.update_job_status(job["job_id"], status="running", progress=20)
     payload = report_service.generate_full_report_for_job(job)
-    result_json_path = str(Path(job["output_dir"]) / "result.json")
+    result_json_path = storage_service.to_storage_uri(
+        storage_service.resolve_storage_reference(job["output_dir"]) / "result.json"
+    )
     cloud_jobs.register_result_internal(
         job["job_id"],
         result_json_path=result_json_path,
@@ -349,11 +350,13 @@ def execute_save_model_job(job: dict[str, Any]) -> dict[str, Any]:
     result_json_path = training_job.get("result_json_path")
     if not result_json_path:
         raise ValueError("Referenced training job has no result_json_path.")
-    training_summary = json.loads(Path(result_json_path).read_text(encoding="utf-8"))
+    training_summary = json.loads(
+        storage_service.resolve_storage_reference(result_json_path).read_text(encoding="utf-8")
+    )
     bundle_path = training_summary.get("result_bundle_path")
     if not bundle_path:
         raise ValueError("Referenced training job has no result bundle.")
-    bundle = joblib.load(bundle_path)
+    bundle = joblib.load(storage_service.resolve_storage_reference(bundle_path))
     result = bundle["result"]
     train_config = bundle.get("config") or {}
     model_name = config.get("model_name") or training_summary.get("best_model_name") or result.get("best_model_name")
@@ -386,7 +389,7 @@ def execute_save_model_job(job: dict[str, Any]) -> dict[str, Any]:
         feature_selection_config=train_config.get("feature_selection_config") or {},
         metrics_snapshot=training_summary.get("metrics") or {},
     )
-    output_dir = Path(storage_service.download_file(job["output_dir"]) if str(job["output_dir"]).startswith("local://") else job["output_dir"])
+    output_dir = storage_service.resolve_storage_reference(job["output_dir"])
     result_json_path = output_dir / "result.json"
     payload = {
         "job_id": job["job_id"],
@@ -397,7 +400,7 @@ def execute_save_model_job(job: dict[str, Any]) -> dict[str, Any]:
     _write_json(result_json_path, payload)
     cloud_jobs.register_result_internal(
         job["job_id"],
-        result_json_path=str(result_json_path),
+        result_json_path=storage_service.to_storage_uri(result_json_path),
         model_artifact_path=saved_model.get("model_artifact_path"),
     )
     return payload
@@ -422,7 +425,9 @@ def execute_job(job: dict[str, Any]) -> dict[str, Any]:
             job.get("job_id"),
             job.get("task_type"),
         )
-        error_path = Path(job["output_dir"]) / "error.txt"
+        error_path = storage_service.resolve_storage_reference(
+            job["output_dir"], must_exist=False
+        ) / "error.txt"
         error_context = {
             "job_id": job.get("job_id"),
             "task_type": job.get("task_type"),

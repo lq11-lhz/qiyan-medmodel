@@ -135,8 +135,12 @@ def save_trained_model(
                     TrainedModel.is_active.is_(True),
                 )
             ).scalar_one_or_none()
-            if existing and Path(existing.model_artifact_path).exists():
-                return model_row_to_dict(existing)
+            if existing:
+                try:
+                    storage_service.resolve_storage_reference(existing.model_artifact_path)
+                    return model_row_to_dict(existing)
+                except storage_service.StorageReferenceError:
+                    pass
 
         model_id = "TM" + datetime.now(timezone.utc).strftime("%Y%m%d") + "_" + uuid.uuid4().hex[:8]
         folder = Path(storage_service.get_storage().build_model_dir(user_id=user_id, model_id=model_id)["local_path"])
@@ -144,6 +148,8 @@ def save_trained_model(
         model_path = folder / "model.joblib"
         metadata_path = folder / "metadata.json"
         joblib.dump(pipeline, model_path)
+        model_uri = storage_service.to_storage_uri(model_path)
+        metadata_uri = storage_service.to_storage_uri(metadata_path)
 
         metadata = {
             "model_id": model_id,
@@ -174,8 +180,8 @@ def save_trained_model(
             "original_filename": original_filename,
             "selected_sheet_name": selected_sheet_name,
             "created_at": utc_now().isoformat(),
-            "model_artifact_path": str(model_path),
-            "metadata_path": str(metadata_path),
+            "model_artifact_path": model_uri,
+            "metadata_path": metadata_uri,
         }
         metadata_path.write_text(json.dumps(metadata, ensure_ascii=False, indent=2, default=_json_default), encoding="utf-8")
 
@@ -203,8 +209,8 @@ def save_trained_model(
             training_time_seconds=int(training_time_seconds) if training_time_seconds is not None else None,
             original_filename=original_filename,
             selected_sheet_name=selected_sheet_name,
-            model_artifact_path=str(model_path),
-            metadata_path=str(metadata_path),
+            model_artifact_path=model_uri,
+            metadata_path=metadata_uri,
             is_active=True,
             note=note,
         )
@@ -238,9 +244,10 @@ def load_model_bundle(model_id: str, user_id: int | None = None, is_admin: bool 
     row = get_model(model_id, user_id=user_id, is_admin=is_admin)
     if not row:
         raise ValueError("未找到可用模型，或无权限访问该模型。")
-    model_path = Path(row["model_artifact_path"])
-    metadata_path = Path(row["metadata_path"])
-    if not model_path.exists() or not metadata_path.exists():
+    try:
+        model_path = storage_service.resolve_storage_reference(row["model_artifact_path"])
+        metadata_path = storage_service.resolve_storage_reference(row["metadata_path"])
+    except storage_service.StorageReferenceError:
         raise ValueError("模型文件缺失，无法用于外部验证。")
     return joblib.load(model_path), json.loads(metadata_path.read_text(encoding="utf-8")), row
 

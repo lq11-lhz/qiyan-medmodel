@@ -234,7 +234,8 @@ def job_dir(user_id: int, job_id: str) -> Path:
 
 def file_sha256(path: str | Path) -> str:
     digest = hashlib.sha256()
-    with Path(path).open("rb") as handle:
+    resolved = storage_service.resolve_storage_reference(path)
+    with resolved.open("rb") as handle:
         for chunk in iter(lambda: handle.read(1024 * 1024), b""):
             digest.update(chunk)
     return digest.hexdigest()
@@ -256,6 +257,7 @@ def create_job(
         raise ValueError(f"Unsupported job status: {status}")
     init_jobs_db()
     normalized_key = str(idempotency_key).strip() if idempotency_key else None
+    stored_input = storage_service.to_storage_uri(input_file_path) if input_file_path else None
     job_id = f"JOB{utc_now().strftime('%Y%m%d%H%M%S')}_{uuid.uuid4().hex[:8]}"
     created = dt_text()
     with connect() as conn:
@@ -270,9 +272,13 @@ def create_job(
                 result = row_to_dict(existing) or {}
                 result["_created"] = False
                 return result
-        out_dir = Path(output_dir) if output_dir else Path(
-            storage_service.build_job_output_dir(user_id=user_id, job_id=job_id)["local_path"]
-        )
+        if output_dir:
+            out_dir = storage_service.resolve_storage_reference(output_dir, must_exist=False)
+            stored_output_dir = storage_service.to_storage_uri(out_dir)
+        else:
+            output_info = storage_service.build_job_output_dir(user_id=user_id, job_id=job_id)
+            out_dir = Path(output_info["local_path"])
+            stored_output_dir = output_info["storage_uri"]
         out_dir.mkdir(parents=True, exist_ok=True)
         conn.execute(
             """
@@ -287,8 +293,8 @@ def create_job(
                 task_type,
                 status,
                 0 if status in {"created", "uploaded", "queued"} else 1,
-                input_file_path,
-                str(out_dir),
+                stored_input,
+                stored_output_dir,
                 created,
                 json.dumps(config or {}, ensure_ascii=False, default=str),
                 normalized_key,
@@ -480,6 +486,14 @@ def update_job_internal(job_id: str, **values: Any) -> dict[str, Any] | None:
             value = max(0, min(100, int(value)))
         if key == "config_json" and not isinstance(value, str):
             value = json.dumps(value or {}, ensure_ascii=False, default=str)
+        if key in {
+            "input_file_path",
+            "output_dir",
+            "result_json_path",
+            "report_path",
+            "model_artifact_path",
+        } and value is not None:
+            value = storage_service.to_storage_uri(value)
         updates.append(f"{key}=?")
         params.append(value)
     if status == "running" and "started_at" not in values:

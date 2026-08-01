@@ -4,12 +4,13 @@ from datetime import timedelta
 
 from cloud_app import jobs as cloud_jobs
 from school_worker import executor, worker
-from services import job_service, quick_job_service
+from services import job_service, quick_job_service, storage_service
 
 
 def _use_temp_db(monkeypatch, tmp_path):
     database_path = tmp_path / "jobs.db"
     monkeypatch.setattr(job_service, "resolved_database_path", lambda: database_path)
+    monkeypatch.setattr(storage_service, "resolved_storage_root", lambda: tmp_path)
     return database_path
 
 
