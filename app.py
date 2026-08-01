@@ -2,7 +2,11 @@ import os
 import time
 import json
 import html
+import inspect
+import importlib
 import logging
+import uuid
+from contextvars import ContextVar
 from io import BytesIO
 from pathlib import Path
 
@@ -124,6 +128,7 @@ from qiyan_ui.config import (
     GUIDE_PRECHECK_PATH,
 )
 from qiyan_ui.styles import inject_qiyan_styles
+from qiyan_ui.pages import dashboard as dashboard_page
 from qiyan_ui.pages.dashboard import render_home_page as render_dashboard_home_page
 from qiyan_ui.pages.feedback import render_feedback_page_ui
 from qiyan_ui.pages.guide import render_new_user_guide as render_guide_page
@@ -133,6 +138,39 @@ from qiyan_ui.pages.workflow import render_workflow_shell
 
 
 logger = logging.getLogger(__name__)
+
+_PERF_RUN_ID = ContextVar("perf_run_id", default=None)
+
+
+def _perf_debug(section: str, started_at: float, *, run_id=None) -> None:
+    resolved_run_id = run_id or _PERF_RUN_ID.get()
+    run_part = f"run_id={resolved_run_id} " if resolved_run_id else ""
+    elapsed_ms = (time.perf_counter() - started_at) * 1000
+    print(f"[PERF_DEBUG] {run_part}section={section} elapsed_ms={elapsed_ms:.1f}", flush=True)
+
+
+def _perf_call(section: str, func, *args, **kwargs):
+    started_at = time.perf_counter()
+    try:
+        return func(*args, **kwargs)
+    finally:
+        _perf_debug(section, started_at)
+
+
+def _workflow_debug(event: str, **data) -> None:
+    timestamp = time.strftime("%H:%M:%S")
+    details = {
+        "task_mode": st.session_state.get("task_mode"),
+        "task_mode_label": st.session_state.get("task_mode_label"),
+        "current_step_idx": st.session_state.get("current_step_idx"),
+        "step_id": data.pop("step_id", None),
+        "task_locked": st.session_state.get("task_locked"),
+        "page_mode": st.session_state.get("page_mode"),
+        "current_view": st.session_state.get("current_view"),
+        **data,
+    }
+    rendered_details = " ".join(f"{key}={value!r}" for key, value in details.items())
+    print(f"[WF_DEBUG {timestamp}] {event} {rendered_details}", flush=True)
 
 
 REPORT_TITLE = "启研智模｜QiYan MedModel 医学数据智能建模分析报告"
@@ -686,27 +724,69 @@ def render_task_history():
 
 
 def render_active_task_status():
+    started_at = time.perf_counter()
+    try:
+        task_id = current_task_id()
+        if not task_id or not current_user():
+            return
+        tasks = _perf_call("platform.list_tasks", platform.list_tasks, current_user()["id"])
+        task = next((item for item in tasks if item["id"] == task_id), None)
+        if not task:
+            return
+        status_text = {"pending": "待运行", "running": "运行中", "succeeded": "已完成",
+                       "failed": "失败", "cancelled": "已取消"}.get(task["status"], task["status"])
+        st.markdown(f"**任务 #{task_id}：{status_text}**　进度 {task.get('progress', 0)}%")
+        st.progress(int(task.get("progress", 0)) / 100)
+        events = _perf_call("platform.list_task_events", platform.list_task_events, task_id)
+        if events:
+            latest = events[-1]
+            st.caption(f"当前阶段：{latest['event_type']} | {latest.get('message') or ''}")
+            with st.expander("查看阶段耗时", expanded=False):
+                event_df = pd.DataFrame(events)
+                timestamps = pd.to_datetime(event_df["created_at"], errors="coerce")
+                event_df["阶段耗时（秒）"] = timestamps.diff().dt.total_seconds().fillna(0).round(2)
+                render_dataframe(event_df[["event_type", "message", "progress", "created_at", "阶段耗时（秒）"]],
+                                 key=f"active_task_events_{task_id}", height=240, hide_index=True)
+    finally:
+        _perf_debug("render_active_task_status", started_at)
+
+
+def render_active_task_dock():
     task_id = current_task_id()
-    if not task_id or not current_user():
+    job = get_active_quick_training_job()
+    if not job or job.get("status") not in {"queued", "running"}:
         return
-    tasks = platform.list_tasks(current_user()["id"])
-    task = next((item for item in tasks if item["id"] == task_id), None)
-    if not task:
-        return
-    status_text = {"pending": "待运行", "running": "运行中", "succeeded": "已完成",
-                   "failed": "失败", "cancelled": "已取消"}.get(task["status"], task["status"])
-    st.markdown(f"**任务 #{task_id}：{status_text}**　进度 {task.get('progress', 0)}%")
-    st.progress(int(task.get("progress", 0)) / 100)
-    events = platform.list_task_events(task_id)
-    if events:
-        latest = events[-1]
-        st.caption(f"当前阶段：{latest['event_type']} | {latest.get('message') or ''}")
-        with st.expander("查看阶段耗时", expanded=False):
-            event_df = pd.DataFrame(events)
-            timestamps = pd.to_datetime(event_df["created_at"], errors="coerce")
-            event_df["阶段耗时（秒）"] = timestamps.diff().dt.total_seconds().fillna(0).round(2)
-            render_dataframe(event_df[["event_type", "message", "progress", "created_at", "阶段耗时（秒）"]],
-                             key=f"active_task_events_{task_id}", height=240, hide_index=True)
+
+    task = None
+    user = current_user()
+    if task_id and user:
+        tasks = platform.list_tasks(user["id"])
+        task = next((item for item in tasks if item["id"] == task_id), None)
+    if job.get("status") == "queued":
+        status_label = "快速建模任务正在等待执行"
+        status_message = "当前阶段：等待 Worker 处理"
+    else:
+        status_label = "快速建模任务正在执行"
+        status_message = f"当前阶段：{job.get('error_message') or '后台任务正在训练'}"
+    task_name = (task or {}).get("task_name") or status_label
+
+    try:
+        dock = st.container(border=True, key="qiyan_workflow_task_dock")
+    except TypeError:
+        dock = st.container()
+    with dock:
+        name_col, stage_col, action_col = st.columns([3, 5, 2], vertical_alignment="center")
+        with name_col:
+            st.markdown(f"● **{task_name}**")
+        with stage_col:
+            st.markdown(f"**{status_label}** · {status_message}")
+        with action_col:
+            st.button(
+                "继续任务",
+                key="active_task_dock_continue",
+                use_container_width=True,
+                on_click=quick_continue_task_callback,
+            )
 
 
 def render_feedback_page():
@@ -869,26 +949,35 @@ div[class*="st-key-sidebar_nav_"] div.stButton > button {{
 
 
 def render_platform_navigation():
+    _workflow_debug("PLATFORM_NAV_START")
     user = current_user()
     current_view = st.session_state.get("current_view", "dashboard")
     active_id = CURRENT_VIEW_TO_SIDEBAR.get(current_view, "workbench")
     st.session_state["platform_view"] = SIDEBAR_VIEW_LABELS.get(active_id, "建模工作台")
-    render_sidebar(user, active_id)
+    _workflow_debug("BEFORE_RENDER_SIDEBAR", route=current_view, active_id=active_id)
+    _perf_call("render_sidebar", render_sidebar, user, active_id)
+    _workflow_debug("AFTER_RENDER_SIDEBAR", route=current_view, active_id=active_id)
     if current_view == "history":
         render_task_history()
+        _workflow_debug("PLATFORM_NAV_END", route=current_view, handled=True)
         return True
     if current_view == "models":
         render_model_library_page()
+        _workflow_debug("PLATFORM_NAV_END", route=current_view, handled=True)
         return True
     if current_view == "guide":
         render_new_user_guide()
+        _workflow_debug("PLATFORM_NAV_END", route=current_view, handled=True)
         return True
     if current_view == "feedback":
         render_feedback_page()
+        _workflow_debug("PLATFORM_NAV_END", route=current_view, handled=True)
         return True
     if current_view == "admin":
         render_admin_page()
+        _workflow_debug("PLATFORM_NAV_END", route=current_view, handled=True)
         return True
+    _workflow_debug("PLATFORM_NAV_END", route=current_view, handled=False)
     return False
 
 
@@ -906,6 +995,13 @@ def init_session_state():
         "selected_sheet_name": None,
         "source_encoding": None,
         "active_platform_task_id": None,
+        "active_training_job_id": None,
+        "quick_execution_path": None,
+        "quick_auto_preprocessing_config": None,
+        "quick_auto_show_results": False,
+        "quick_job_details_expanded": False,
+        "quick_job_refresh_count": 0,
+        "quick_job_action_message": None,
         "last_training_signature": None,
         "external_event_recorded": False,
         "uploaded_files_data": [],
@@ -1963,6 +2059,23 @@ def create_training_job_from_session(
     return job
 
 
+def get_active_training_job():
+    job_id = st.session_state.get("active_training_job_id")
+    return cloud_jobs.get_job(job_id) if job_id else None
+
+
+def get_active_quick_training_job():
+    job = get_active_training_job()
+    if not job or (job.get("config") or {}).get("mode") != "quick_modeling":
+        return None
+    return job
+
+
+def active_training_job_is_pending(job=None):
+    resolved_job = job if job is not None else get_active_training_job()
+    return bool(resolved_job and resolved_job.get("status") in {"queued", "running"})
+
+
 def load_training_job_result_into_session(job):
     result_path = job.get("result_json_path")
     if not result_path or not os.path.exists(result_path):
@@ -2989,6 +3102,11 @@ def clear_analysis_results():
     st.session_state["current_task_type"] = None
     st.session_state["last_config"] = None
     st.session_state["training_time"] = 0
+    st.session_state["quick_execution_path"] = None
+    st.session_state["quick_auto_preprocessing_config"] = None
+    st.session_state["quick_auto_show_results"] = False
+    st.session_state["quick_job_details_expanded"] = False
+    st.session_state["quick_job_action_message"] = None
 
 
 def clear_all_data():
@@ -3024,6 +3142,43 @@ def clear_all_data():
     st.session_state["omics_lasso_model"] = None
     st.session_state["omics_lasso_coef_df"] = None
     st.session_state["omics_lasso_positive_class"] = None
+
+
+def reset_workflow_session_state():
+    """Reset only the in-memory Workflow session; persisted tasks and jobs are untouched."""
+    clear_all_data()
+    for key in (
+        "safe_storage_filename",
+        "selected_sheet_name",
+        "source_encoding",
+        "quick_target_column",
+    ):
+        st.session_state.pop(key, None)
+    st.session_state["active_training_job_id"] = None
+    st.session_state["active_platform_task_id"] = None
+    st.session_state["current_step_idx"] = 0
+    st.session_state["task_locked"] = False
+    st.session_state["quick_execution_path"] = None
+
+
+def start_new_modeling_callback():
+    reset_workflow_session_state()
+    st.session_state["current_view"] = "modeling"
+    st.session_state["page_mode"] = "workflow"
+
+
+def continue_active_task_callback(job_id, status, platform_task_id=None):
+    st.session_state["active_training_job_id"] = job_id
+    st.session_state["active_platform_task_id"] = platform_task_id
+    st.session_state["task_mode"] = "quick"
+    st.session_state["task_mode_label"] = TASK_MODES["quick"]["name"]
+    st.session_state["task_locked"] = True
+    st.session_state["quick_execution_path"] = "auto"
+    st.session_state["current_view"] = "modeling"
+    st.session_state["page_mode"] = "workflow"
+    target_step = "report" if status == "success" else "training"
+    quick_step_ids = TASK_MODES["quick"]["steps"]
+    st.session_state["current_step_idx"] = quick_step_ids.index(target_step)
 
 
 def set_current_dataframe(df, filename, source_label="原始数据 raw_df"):
@@ -3311,16 +3466,49 @@ def current_step():
     return steps[idx]
 
 
-def go_to_step(step_idx, validate_prior=True):
+def set_current_step_state(step_idx, validate_prior=True):
     if validate_prior:
         ok, message = can_jump_to(step_idx)
         if not ok:
             if message:
                 st.info(message)
-            return
+            return False
     steps = active_steps()
     st.session_state["current_step_idx"] = min(max(int(step_idx), 0), max(len(steps) - 1, 0))
     request_scroll_to_top()
+    return True
+
+
+def go_to_step(step_idx, validate_prior=True):
+    old_idx = st.session_state.get("current_step_idx")
+    _workflow_debug(
+        "GO_TO_STEP_START",
+        requested_index=step_idx,
+        validate_prior=validate_prior,
+        old_index=old_idx,
+    )
+    state_set = set_current_step_state(step_idx, validate_prior=validate_prior)
+    if not state_set:
+        return
+    steps = active_steps()
+    new_idx = st.session_state.get("current_step_idx")
+    target_step_id = steps[new_idx]["id"] if steps else None
+    _workflow_debug(
+        "GO_TO_STEP_AFTER_INDEX_SET",
+        step_id=target_step_id,
+        requested_index=step_idx,
+        validate_prior=validate_prior,
+        old_index=old_idx,
+        new_index=new_idx,
+    )
+    _workflow_debug(
+        "GO_TO_STEP_BEFORE_RERUN",
+        step_id=target_step_id,
+        requested_index=step_idx,
+        validate_prior=validate_prior,
+        old_index=old_idx,
+        new_index=new_idx,
+    )
     st.rerun()
 
 
@@ -3340,6 +3528,11 @@ def enter_workflow():
 def return_home():
     st.session_state["page_mode"] = "home"
     st.session_state["current_view"] = "dashboard"
+
+
+def workflow_return_home_callback():
+    st.session_state["current_view"] = "dashboard"
+    st.session_state["page_mode"] = "home"
 
 
 def mark_step_completed(step_id):
@@ -3489,16 +3682,97 @@ def validate_step(step_id):
     return True, ""
 
 
-def go_next():
+def workflow_next_callback():
     step = current_step()
+    step_id = step["id"]
+    ok, message = validate_step(step_id)
+    if not ok:
+        st.session_state["step_errors"][step_id] = message
+        return
+    st.session_state["step_errors"].pop(step_id, None)
+    mark_step_completed(step_id)
+    current_index = st.session_state.get("current_step_idx", 0)
+    if current_index < len(active_steps()) - 1:
+        set_current_step_state(current_index + 1, validate_prior=False)
+
+
+def workflow_prev_callback():
+    if st.session_state.get("task_mode") == "quick" and st.session_state.get("quick_execution_path") == "auto":
+        return
+    current_index = st.session_state.get("current_step_idx", 0)
+    if current_index <= 0:
+        return
+    set_current_step_state(current_index - 1, validate_prior=False)
+
+
+def workflow_jump_callback(target_idx):
+    if st.session_state.get("task_mode") == "quick" and st.session_state.get("quick_execution_path") == "auto":
+        target_step_id = active_steps()[target_idx]["id"]
+        job = get_active_quick_training_job()
+        if target_step_id in {"upload", "medical_config", "missing"}:
+            return
+        if active_training_job_is_pending(job) and target_step_id != "training":
+            return
+    ok, message = can_jump_to(target_idx)
+    if not ok:
+        source_step_id = current_step()["id"]
+        st.session_state["step_errors"][source_step_id] = message
+        return
+    set_current_step_state(target_idx, validate_prior=False)
+
+
+def workflow_skip_callback():
+    step = current_step()
+    step_id = step["id"]
+    if not step.get("optional"):
+        st.session_state["step_errors"][step_id] = "当前步骤不可跳过。"
+        return
+    st.session_state["skipped_steps"].add(step_id)
+    st.session_state["step_errors"].pop(step_id, None)
+    current_index = st.session_state.get("current_step_idx", 0)
+    if current_index < len(active_steps()) - 1:
+        set_current_step_state(current_index + 1, validate_prior=False)
+
+
+def workflow_reset_callback():
+    if (
+        st.session_state.get("task_mode") == "quick"
+        and st.session_state.get("quick_execution_path") == "auto"
+        and active_training_job_is_pending(get_active_quick_training_job())
+    ):
+        return
+    clear_all_data()
+    st.session_state["task_locked"] = False
+    request_scroll_to_top()
+
+
+def workflow_return_task_callback():
+    st.session_state["task_locked"] = False
+    set_current_step_state(
+        active_step_index_by_id("task"),
+        validate_prior=False,
+    )
+
+
+def go_next():
+    _workflow_debug("GO_NEXT_START")
+    step = current_step()
+    _workflow_debug("GO_NEXT_CURRENT_STEP", step_id=step["id"])
     ok, message = validate_step(step["id"])
+    _workflow_debug("GO_NEXT_AFTER_VALIDATE", step_id=step["id"], validation_ok=ok, validation_message=message)
     if not ok:
         st.session_state["step_errors"][step["id"]] = message
         if message:
             st.info(message)
         return
     mark_step_completed(step["id"])
+    _workflow_debug("GO_NEXT_AFTER_MARK_COMPLETED", step_id=step["id"])
     if st.session_state["current_step_idx"] < len(active_steps()) - 1:
+        _workflow_debug(
+            "GO_NEXT_BEFORE_GO_TO_STEP",
+            step_id=step["id"],
+            target_index=st.session_state["current_step_idx"] + 1,
+        )
         go_to_step(st.session_state["current_step_idx"] + 1, validate_prior=False)
 
 
@@ -3508,19 +3782,12 @@ def go_prev():
 
 
 def skip_step():
-    step = current_step()
-    if not step.get("optional"):
-        st.info("当前步骤不可跳过。")
-        return
-    st.session_state["skipped_steps"].add(step["id"])
-    st.session_state["step_errors"].pop(step["id"], None)
-    if st.session_state["current_step_idx"] < len(active_steps()) - 1:
-        go_to_step(st.session_state["current_step_idx"] + 1, validate_prior=False)
+    workflow_skip_callback()
+    st.rerun()
 
 
 def reset_analysis():
-    clear_all_data()
-    request_scroll_to_top()
+    workflow_reset_callback()
     st.rerun()
 
 
@@ -3714,11 +3981,201 @@ def summary_values(df, target_col=None):
     return df.shape[0], max(df.shape[1] - 1, 0), missing_rate, positive_rate
 
 
+def query_dashboard_active_quick_job():
+    user_id = current_user().get("id")
+    if not user_id:
+        return None
+    jobs = cloud_jobs.list_user_jobs(user_id, limit=100)
+    for job in jobs:
+        config = job.get("config") or {}
+        if (
+            job.get("task_type") == "training"
+            and config.get("mode") == "quick_modeling"
+            and job.get("status") in {"queued", "running"}
+        ):
+            return job
+    return None
+
+
+def timed_dashboard_image_data_uri(path_str):
+    asset_name = Path(path_str).name or "unknown"
+    return _perf_call(f"image_data_uri.dashboard.{asset_name}", image_data_uri, path_str)
+
+
 def render_home_page():
-    return render_dashboard_home_page(navigate_to)
+    active_job = _perf_call("query_active_tasks_jobs", query_dashboard_active_quick_job)
+    dashboard_renderer = render_dashboard_home_page
+    dashboard_parameters = inspect.signature(dashboard_renderer).parameters
+    if "active_job" not in dashboard_parameters:
+        dashboard_renderer = importlib.reload(dashboard_page).render_home_page
+        dashboard_parameters = inspect.signature(dashboard_renderer).parameters
+    if "active_job" not in dashboard_parameters:
+        return dashboard_renderer(navigate_to)
+    return dashboard_renderer(
+        navigate_to,
+        start_new_modeling_callback,
+        continue_active_task_callback,
+        active_job=active_job,
+        image_data_uri_func=timed_dashboard_image_data_uri,
+    )
+
+
+def handle_task_mode_change():
+    selected_label = st.session_state.get("task_mode_label")
+    labels = [cfg["name"] for cfg in TASK_MODES.values()]
+    keys = list(TASK_MODES.keys())
+    if selected_label not in labels:
+        return
+    selected_key = keys[labels.index(selected_label)]
+    _workflow_debug(
+        "TASK_MODE_CALLBACK",
+        step_id="task",
+        selected_label=selected_label,
+        mapped_task_mode=selected_key,
+        previous_task_mode=st.session_state.get("task_mode"),
+    )
+    if selected_key == st.session_state.get("task_mode"):
+        return
+    if (
+        st.session_state.get("task_mode") == "quick"
+        and st.session_state.get("quick_execution_path") == "auto"
+        and active_training_job_is_pending(get_active_quick_training_job())
+    ):
+        st.session_state["task_mode_label"] = TASK_MODES["quick"]["name"]
+        st.session_state["step_errors"]["task"] = "快速建模任务正在执行，当前不能切换任务模式。"
+        return
+    _workflow_debug("TASK_MODE_CHANGE_DETECTED", step_id="task", mapped_task_mode=selected_key)
+    _workflow_debug("BEFORE_CLEAR_ANALYSIS_RESULTS", step_id="task", mapped_task_mode=selected_key)
+    clear_analysis_results()
+    _workflow_debug("AFTER_CLEAR_ANALYSIS_RESULTS", step_id="task", mapped_task_mode=selected_key)
+    st.session_state["task_mode"] = selected_key
+    _workflow_debug("BEFORE_TASK_GO_TO_STEP", step_id="task", requested_index=0)
+    set_current_step_state(0, validate_prior=False)
+
+
+def confirm_task_and_continue():
+    step = current_step()
+    _workflow_debug("TASK_CONFIRM_CALLBACK", step_id=step["id"])
+    _workflow_debug("CONFIRM_TASK_START", step_id=step["id"])
+    ok, message = validate_step(step["id"])
+    if not ok:
+        st.session_state["step_errors"][step["id"]] = message
+        return
+    st.session_state["task_locked"] = True
+    _workflow_debug("AFTER_TASK_LOCKED", step_id="task")
+    mark_step_completed("task")
+    _workflow_debug("AFTER_TASK_COMPLETED", step_id="task")
+    target_index = st.session_state["current_step_idx"] + 1
+    _workflow_debug("BEFORE_GO_NEXT", step_id="task", target_index=target_index)
+    set_current_step_state(target_index, validate_prior=False)
+
+
+def confirm_upload_and_continue():
+    ok, message = validate_step("upload")
+    if not ok:
+        st.session_state["step_errors"]["upload"] = message
+        return
+    st.session_state["step_errors"].pop("upload", None)
+    mark_step_completed("upload")
+    set_current_step_state(
+        st.session_state["current_step_idx"] + 1,
+        validate_prior=False,
+    )
+
+
+def quick_manual_path_callback():
+    quick_job = get_active_quick_training_job()
+    if active_training_job_is_pending(quick_job):
+        st.session_state["step_errors"]["upload"] = "快速建模任务已提交，执行期间不能切换到手动配置。"
+        return
+    if quick_job and quick_job.get("status") in {"success", "failed", "cancelled"}:
+        st.session_state["active_training_job_id"] = None
+    st.session_state["quick_execution_path"] = "manual"
+    st.session_state["step_errors"].pop("upload", None)
+    mark_step_completed("upload")
+    set_current_step_state(active_step_index_by_id("medical_config"), validate_prior=False)
+
+
+def quick_return_dashboard_callback():
+    st.session_state["current_view"] = "dashboard"
+    st.session_state["page_mode"] = "home"
+
+
+def quick_refresh_job_status_callback():
+    st.session_state["quick_job_refresh_count"] = st.session_state.get("quick_job_refresh_count", 0) + 1
+
+
+def quick_show_job_details_callback():
+    st.session_state["quick_job_details_expanded"] = True
+
+
+def quick_cancel_queued_job_and_configure_callback():
+    job = get_active_quick_training_job()
+    if not job or job.get("status") != "queued":
+        st.session_state["quick_job_action_message"] = "任务已被 Worker 领取，当前不能取消；可返回工作台让任务继续执行。"
+        return
+    user = current_user()
+    cancelled = cloud_jobs.cancel_job(job["job_id"], user_id=user.get("id") if user else None)
+    if not cancelled:
+        st.session_state["quick_job_action_message"] = "任务状态已变化，取消未成功。请刷新状态后重试。"
+        return
+    st.session_state["active_training_job_id"] = None
+    st.session_state["quick_execution_path"] = "manual"
+    st.session_state["quick_job_details_expanded"] = False
+    st.session_state["quick_job_action_message"] = None
+    mark_step_completed("upload")
+    set_current_step_state(active_step_index_by_id("medical_config"), validate_prior=False)
+
+
+def quick_continue_task_callback():
+    job = get_active_quick_training_job()
+    status = job.get("status") if job else None
+    if st.session_state.get("quick_execution_path") == "auto":
+        if status in {"queued", "running"}:
+            set_current_step_state(active_step_index_by_id("training"), validate_prior=False)
+        elif status == "success":
+            target_step = "report" if st.session_state.get("training_completed") else "training"
+            set_current_step_state(active_step_index_by_id(target_step), validate_prior=False)
+        elif status in {"failed", "cancelled"}:
+            st.session_state["quick_execution_path"] = None
+            st.session_state["quick_auto_show_results"] = False
+            set_current_step_state(active_step_index_by_id("upload"), validate_prior=False)
+
+
+def quick_view_results_callback():
+    job = get_active_quick_training_job()
+    if not job or job.get("status") != "success":
+        return
+    results_ready = st.session_state.get("training_completed") or load_training_job_result_into_session(job)
+    if not results_ready:
+        return
+    st.session_state["quick_auto_show_results"] = True
+    set_current_step_state(active_step_index_by_id("training"), validate_prior=False)
+
+
+def quick_open_report_callback():
+    job = get_active_quick_training_job()
+    if not job or job.get("status") != "success":
+        return
+    results_ready = st.session_state.get("training_completed") or load_training_job_result_into_session(job)
+    if not results_ready:
+        return
+    set_current_step_state(active_step_index_by_id("report"), validate_prior=False)
+
+
+def quick_retry_after_failure_callback():
+    job = get_active_quick_training_job()
+    if job and job.get("status") in {"queued", "running"}:
+        return
+    st.session_state["quick_execution_path"] = None
+    st.session_state["quick_auto_show_results"] = False
+    st.session_state["quick_job_details_expanded"] = False
+    st.session_state["active_training_job_id"] = None
+    set_current_step_state(active_step_index_by_id("upload"), validate_prior=False)
 
 
 def render_workflow_page():
+    _workflow_debug("WORKFLOW_PAGE_START")
     steps = active_steps()
     current_step_idx = normalize_current_step_idx(steps)
     completed_steps = st.session_state["completed_steps"]
@@ -3729,7 +4186,46 @@ def render_workflow_page():
     model_status = "已训练" if st.session_state.get("training_completed") else "未训练"
     report_status = "已完成" if st.session_state.get("word_report_path") or st.session_state.get("excel_report_path") else "未完成"
     step_id = current_step()["id"]
-    render_workflow_shell(
+    is_task_step = step_id == "task"
+    is_upload_step = step_id == "upload"
+    is_quick_mode = st.session_state.get("task_mode") == "quick"
+    quick_execution_path = st.session_state.get("quick_execution_path")
+    is_quick_upload = is_quick_mode and is_upload_step
+    is_quick_auto = is_quick_mode and quick_execution_path == "auto"
+    is_quick_auto_training = is_quick_auto and step_id == "training"
+    quick_job = get_active_quick_training_job() if is_quick_mode and quick_execution_path == "auto" else None
+    quick_job_pending = active_training_job_is_pending(quick_job)
+    if is_quick_mode and quick_execution_path == "auto":
+        for idx, step in enumerate(steps):
+            if step["id"] in {"upload", "medical_config", "missing"}:
+                step_can_jump[idx] = False
+            elif quick_job_pending and step["id"] != "training":
+                step_can_jump[idx] = False
+    upload_step_ready = validate_step("upload")[0] if is_upload_step else True
+    primary_action = (
+        confirm_task_and_continue
+        if is_task_step
+        else confirm_upload_and_continue
+        if is_upload_step
+        else workflow_next_callback
+    )
+    shell_parameters = inspect.signature(render_workflow_shell).parameters
+    active_task_dock_renderer = None if is_quick_auto_training else render_active_task_dock
+    active_task_renderer_kwargs = (
+        {"render_active_task_dock_func": active_task_dock_renderer}
+        if "render_active_task_dock_func" in shell_parameters
+        else {"render_active_task_status_func": lambda: None}
+    )
+    _workflow_debug(
+        "WORKFLOW_PAGE_RESOLVED_STEP",
+        step_id=step_id,
+        resolved_current_step_idx=current_step_idx,
+        active_step_ids=[step["id"] for step in steps],
+    )
+    _workflow_debug("BEFORE_WORKFLOW_SHELL", step_id=step_id)
+    _perf_call(
+        "render_workflow_shell",
+        render_workflow_shell,
         brand_logo_html=mascot_img_html("mascot-logo"),
         brand_name=APP_NAME,
         brand_english_name=APP_ENGLISH_NAME,
@@ -3742,20 +4238,27 @@ def render_workflow_page():
         skipped_steps=skipped_steps,
         step_can_jump=step_can_jump,
         step_labels=step_labels,
-        on_return_home=lambda: navigate_to("dashboard"),
-        on_step_click=lambda idx: go_to_step(idx, validate_prior=False),
-        render_active_task_status_func=render_active_task_status,
-        render_privacy_notice_func=render_privacy_notice if step_id in {"upload", "omics_upload"} else None,
-        render_current_step_func=lambda: render_current_step_safely(lambda: render_current_step_page(step_id)),
-        on_prev=go_prev,
-        on_save=go_next,
-        on_next=go_next,
-        on_reset=reset_analysis,
+        on_return_home=workflow_return_home_callback,
+        on_step_click=workflow_jump_callback,
+        **active_task_renderer_kwargs,
+        render_privacy_notice_func=render_privacy_notice if step_id == "omics_upload" else None,
+        render_current_step_func=lambda: render_current_step_safely(
+            lambda: _perf_call("render_current_step_page", render_current_step_page, step_id)
+        ),
+        on_prev=workflow_prev_callback,
+        on_primary=primary_action,
+        on_reset=workflow_reset_callback,
         prev_disabled=current_step_idx == 0,
-        save_disabled=False,
-        next_disabled=current_step_idx == len(steps) - 1,
-        reset_disabled=False,
+        primary_disabled=(current_step_idx == len(steps) - 1) or (not upload_step_ready),
+        reset_disabled=quick_job_pending,
+        show_prev=not is_quick_auto,
+        show_primary=not is_quick_upload and not is_quick_auto,
+        show_restart=not is_quick_auto_training,
+        primary_label="确认任务并继续" if is_task_step else "下一步",
+        primary_uses_on_click=True,
     )
+    _workflow_debug("AFTER_WORKFLOW_SHELL", step_id=step_id)
+    _workflow_debug("WORKFLOW_PAGE_END", step_id=step_id)
 
 
 def render_current_task_card():
@@ -3944,13 +4447,22 @@ def auto_detect_target_column(df):
 
 
 def run_quick_medical_analysis(target_col):
+    existing_job = get_active_quick_training_job()
+    if active_training_job_is_pending(existing_job):
+        st.session_state["quick_execution_path"] = "auto"
+        set_current_step_state(active_step_index_by_id("training"), validate_prior=False)
+        return existing_job
     df = st.session_state.get("working_df")
     if df is None:
         df = st.session_state.get("raw_df")
     if df is None or target_col not in df.columns:
         st.info("无法执行快速分析：请先上传数据并确认目标变量。")
         return
-    ensure_platform_task(target_col=target_col)
+    target_ok, target_message, _ = validate_target_column(df, target_col, "quick")
+    if not target_ok:
+        st.info(target_message)
+        return
+    platform_task_id = ensure_platform_task(target_col=target_col)
     numeric_columns = df.select_dtypes(include=["number"]).columns.tolist()
     quick_features = [col for col in numeric_columns if col != target_col]
     if len(quick_features) >= 2:
@@ -3960,6 +4472,12 @@ def run_quick_medical_analysis(target_col):
         st.session_state["feature_columns"] = quick_features
         st.session_state["target_column"] = target_col
         st.session_state["current_task_type"] = quick_task_type
+        st.session_state["quick_auto_preprocessing_config"] = {
+            "numeric_missing": "median",
+            "categorical_missing": "most_frequent",
+            "feature_selection": "none",
+            "training_source": "raw_df",
+        }
         job = create_training_job_from_session(
             df,
             quick_features,
@@ -3977,9 +4495,14 @@ def run_quick_medical_analysis(target_col):
         )
         task_stage("模型训练已入队", f"快速建模训练任务已创建：{job['job_id']}。", 45, status="pending",
                    feature_count=len(quick_features), model_candidates=quick_models)
-        st.success(f"一键快速建模任务已提交，Job ID：{job['job_id']}。请启动 school_worker 执行。")
-        render_job_status(job["job_id"], load_training_result=True)
-        return
+        st.session_state["quick_execution_path"] = "auto"
+        st.session_state["active_training_job_id"] = job["job_id"]
+        st.session_state["active_platform_task_id"] = platform_task_id
+        st.session_state["quick_auto_show_results"] = False
+        for completed_step_id in ("upload", "medical_config", "missing"):
+            mark_step_completed(completed_step_id)
+        set_current_step_state(active_step_index_by_id("training"), validate_prior=False)
+        return job
     st.info("可用数值型建模特征不足，无法提交快速建模任务。")
     return
     try:
@@ -4117,7 +4640,7 @@ def run_quick_medical_analysis(target_col):
         st.exception(exc)
 
 
-def render_step_intro(step_id):
+def render_step_intro(step_id, show_step_error=True):
     step = next(s for s in STEPS if s["id"] == step_id)
     st.markdown(
         f"""
@@ -4128,7 +4651,7 @@ def render_step_intro(step_id):
         """,
         unsafe_allow_html=True,
     )
-    if step_id in st.session_state.get("step_errors", {}):
+    if show_step_error and step_id in st.session_state.get("step_errors", {}):
         message = st.session_state["step_errors"].get(step_id)
         if message:
             st.info(message)
@@ -4136,85 +4659,108 @@ def render_step_intro(step_id):
 
 
 def render_task_page():
+    _workflow_debug("TASK_PAGE_START", step_id="task")
     render_step_intro("task")
-    current_task = st.session_state.get("task_mode", "quick")
-    if st.session_state.get("task_locked"):
-        cfg = TASK_MODES.get(current_task, TASK_MODES["quick"])
-        st.markdown(
-            f"""
-<div class="product-note">
-  <strong>当前任务：{cfg["name"]}</strong><br>
-  适用场景：{cfg["desc"]}
-</div>
-            """,
-            unsafe_allow_html=True,
-        )
-        with st.expander("查看当前任务流程", expanded=False):
-            st.write(" → ".join(step["title"] for step in get_steps_for_task(current_task)))
-        c1, c2 = st.columns([1, 3])
-        with c1:
-            if st.button("返回任务选择", key="btn_return_task_selection", use_container_width=True):
-                clear_all_data()
-                st.session_state["task_locked"] = False
-                go_to_step(0, validate_prior=False)
-        with c2:
-            if st.button("继续当前任务", key="btn_continue_locked_task", type="primary", use_container_width=True):
-                mark_step_completed("task")
-                go_next()
-        return
 
-    st.markdown(
-        """
+    with st.container(key="workflow_task_stage"):
+        if st.session_state.get("task_locked"):
+            st.button(
+                "返回任务选择",
+                key="btn_return_task_selection",
+                on_click=workflow_return_task_callback,
+            )
+            return
+
+        st.markdown(
+            """
 <div class="guide-card">
   <strong>本步要做什么？</strong>
   <span>选择本次医学建模任务，系统会收起不相关步骤。</span>
 </div>
-        """,
-        unsafe_allow_html=True,
-    )
-    labels = [cfg["name"] for cfg in TASK_MODES.values()]
-    keys = list(TASK_MODES.keys())
-    current = st.session_state.get("task_mode", "quick")
-    selected_label = st.radio(
-        "选择任务类型",
-        labels,
-        index=keys.index(current) if current in keys else 0,
-        key="task_mode_label",
-    )
-    selected_key = keys[labels.index(selected_label)]
-    if selected_key != st.session_state.get("task_mode"):
-        clear_analysis_results()
-        st.session_state["task_mode"] = selected_key
-        go_to_step(0, validate_prior=False)
-    cfg = TASK_MODES[selected_key]
-    st.markdown(
-        f"""
-<div class="product-note">
-  面向医学科研数据的建模与验证工作台，支持临床表型、蛋白组/代谢组数据的变量配置、特征筛选、模型比较、过拟合诊断与报告导出。
-  <br><strong>{cfg["name"]}</strong>：{cfg["desc"]}
-</div>
-        """,
-        unsafe_allow_html=True,
-    )
-    with st.expander("查看该任务默认流程", expanded=False):
-        st.write(" → ".join(step["title"] for step in get_steps_for_task(selected_key)))
-    if st.button("确认任务并继续", key="btn_confirm_task", type="primary"):
-        st.session_state["task_locked"] = True
-        mark_step_completed("task")
-        go_next()
+            """,
+            unsafe_allow_html=True,
+        )
+        labels = [cfg["name"] for cfg in TASK_MODES.values()]
+        keys = list(TASK_MODES.keys())
+        task_captions = [
+            "快速完成变量配置、模型训练、模型比较与报告导出。",
+            "完成规范质控、建模评估、模型解释与外部验证。",
+            "面向高维组学数据完成筛选、训练和标志物解释。",
+            "固定临床特征并评估新增组学变量的预测增益。",
+        ]
+        current = st.session_state.get("task_mode", "quick")
+        _workflow_debug("TASK_RADIO_BEFORE", step_id="task", radio_current_mode=current)
+        selected_label = st.radio(
+            "选择任务类型",
+            labels,
+            index=keys.index(current) if current in keys else 0,
+            key="task_mode_label",
+            captions=task_captions,
+            on_change=handle_task_mode_change,
+        )
+        selected_key = keys[labels.index(selected_label)]
+        _workflow_debug(
+            "TASK_RADIO_AFTER",
+            step_id="task",
+            radio_returned_label=selected_label,
+            current_task_mode=st.session_state.get("task_mode"),
+            mapped_task_mode=selected_key,
+            mode_changed=selected_key != st.session_state.get("task_mode"),
+        )
 
 
 def render_upload_page():
-    render_step_intro("upload")
-    tabs = st.tabs(["单文件建模", "多文件合并"])
+    _workflow_debug("UPLOAD_PAGE_START", step_id="upload")
+    render_step_intro("upload", show_step_error=False)
+    upload_step_ready, upload_validation_message = validate_step("upload")
+    with st.container(key="workflow_upload_stage"):
+        render_privacy_notice()
+        tabs = st.tabs(["单文件建模", "多文件合并"])
+        _workflow_debug("UPLOAD_TABS_CREATED", step_id="upload")
 
     with tabs[0]:
-        uploaded_file = st.file_uploader(
-            "上传单个 Excel 或 CSV 文件",
-            type=["xlsx", "xls", "csv"],
-            accept_multiple_files=False,
-            key="single_file_uploader",
-        )
+        single_upload_col, single_info_col = st.columns([5, 3], gap="large")
+        with single_upload_col:
+            with st.container(key="workflow_single_upload_panel"):
+                st.markdown(
+                    """
+<div class="workflow-upload-lead">
+  <div class="workflow-upload-lead-icon" aria-hidden="true">⇧</div>
+  <div>
+    <div class="workflow-upload-lead-title">拖拽文件到此处</div>
+    <div class="workflow-upload-lead-copy">或点击选择文件</div>
+  </div>
+</div>
+                    """,
+                    unsafe_allow_html=True,
+                )
+                uploaded_file = st.file_uploader(
+                    "上传单个 Excel 或 CSV 文件",
+                    type=["xlsx", "xls", "csv"],
+                    accept_multiple_files=False,
+                    key="single_file_uploader",
+                    label_visibility="collapsed",
+                )
+        with single_info_col:
+            single_status = (
+                "数据已读取，可进入下一步"
+                if upload_step_ready
+                else f"已选择：{uploaded_file.name}"
+                if uploaded_file is not None
+                else upload_validation_message
+            )
+            with st.container(key="workflow_single_upload_info"):
+                st.markdown(
+                    f"""
+<div class="workflow-upload-info-title">上传状态</div>
+<div class="workflow-upload-info-list">
+  <div><span>隐私处理</span><strong>上传前移除个人身份信息</strong></div>
+  <div><span>当前模式</span><strong>单文件建模</strong></div>
+  <div class="workflow-upload-status"><span>上传状态</span><strong>{html.escape(single_status)}</strong></div>
+</div>
+                    """,
+                    unsafe_allow_html=True,
+                )
         if uploaded_file is not None:
             try:
                 selected_sheet = None
@@ -4238,12 +4784,48 @@ def render_upload_page():
                 st.exception(exc)
 
     with tabs[1]:
-        uploaded_files = st.file_uploader(
-            "上传多个 Excel 或 CSV 文件",
-            type=["xlsx", "xls", "csv"],
-            accept_multiple_files=True,
-            key="multi_file_uploader",
-        )
+        multi_upload_col, multi_info_col = st.columns([5, 3], gap="large")
+        with multi_upload_col:
+            with st.container(key="workflow_multi_upload_panel"):
+                st.markdown(
+                    """
+<div class="workflow-upload-lead">
+  <div class="workflow-upload-lead-icon" aria-hidden="true">⇧</div>
+  <div>
+    <div class="workflow-upload-lead-title">拖拽多个文件到此处</div>
+    <div class="workflow-upload-lead-copy">或点击选择文件</div>
+  </div>
+</div>
+                    """,
+                    unsafe_allow_html=True,
+                )
+                uploaded_files = st.file_uploader(
+                    "上传多个 Excel 或 CSV 文件",
+                    type=["xlsx", "xls", "csv"],
+                    accept_multiple_files=True,
+                    key="multi_file_uploader",
+                    label_visibility="collapsed",
+                )
+        with multi_info_col:
+            multi_status = (
+                "数据已读取，可进入下一步"
+                if upload_step_ready
+                else f"已选择：{len(uploaded_files)} 个文件"
+                if uploaded_files
+                else upload_validation_message
+            )
+            with st.container(key="workflow_multi_upload_info"):
+                st.markdown(
+                    f"""
+<div class="workflow-upload-info-title">上传状态</div>
+<div class="workflow-upload-info-list">
+  <div><span>隐私处理</span><strong>上传前移除个人身份信息</strong></div>
+  <div><span>当前模式</span><strong>多文件合并</strong></div>
+  <div class="workflow-upload-status"><span>上传状态</span><strong>{html.escape(multi_status)}</strong></div>
+</div>
+                    """,
+                    unsafe_allow_html=True,
+                )
         if uploaded_files:
             if len(uploaded_files) < 2:
                 st.info("多文件模式建议一次选择至少两个文件。")
@@ -4317,9 +4899,11 @@ def render_upload_page():
         render_summary_cards(st.session_state["raw_df"])
         preview_dataframe(st.session_state["raw_df"], "当前数据预览", "upload_current")
         if st.session_state.get("task_mode") == "quick":
-            st.markdown("### 一键快速医学建模")
+            st.markdown("### 选择建模方式")
+            st.caption("请选择直接提交自动训练，或进入医学变量与缺失值的手动配置流程。")
             target_guess = auto_detect_target_column(st.session_state["raw_df"])
             all_cols = st.session_state["raw_df"].columns.tolist()
+            target_col = None
             if target_guess is None:
                 st.info("无法自动识别目标变量，请先进入医学变量配置手动选择。")
             else:
@@ -4330,8 +4914,37 @@ def render_upload_page():
                     key="quick_target_column",
                 )
                 render_variable_recognition_summary(st.session_state["raw_df"], target_col)
-                if st.button("一键快速医学建模", key="btn_quick_medical_analysis", type="primary"):
-                    run_quick_medical_analysis(target_col)
+            quick_job = get_active_quick_training_job()
+            quick_job_pending = active_training_job_is_pending(quick_job)
+            auto_col, manual_col = st.columns(2)
+            with auto_col:
+                st.button(
+                    "任务已提交" if quick_job_pending else "一键快速医学建模",
+                    key="btn_quick_medical_analysis",
+                    type="primary",
+                    use_container_width=True,
+                    disabled=quick_job_pending or target_col is None,
+                    on_click=run_quick_medical_analysis,
+                    args=(target_col,),
+                )
+            with manual_col:
+                st.button(
+                    "手动配置后建模",
+                    key="btn_quick_manual_modeling",
+                    use_container_width=True,
+                    disabled=quick_job_pending,
+                    on_click=quick_manual_path_callback,
+                )
+            if quick_job_pending:
+                st.info("快速建模任务正在等待或执行中，不能同时进入手动配置。如需重新配置，请等待任务结束；本轮不会自动取消后台任务。")
+                st.button(
+                    "继续任务",
+                    key="btn_quick_continue_job",
+                    use_container_width=True,
+                    on_click=quick_continue_task_callback,
+                )
+    _workflow_debug("UPLOAD_PAGE_BODY_DONE", step_id="upload")
+    _workflow_debug("UPLOAD_PAGE_END", step_id="upload")
 
 
 def render_omics_upload_page():
@@ -6568,9 +7181,163 @@ def render_standard_training_page():
                 render_dataframe(pd.DataFrame(st.session_state["failed_models"]), key="standard_training_failed_models_done", height=220, hide_index=True)
 
 
+def render_quick_job_details(job):
+    if not st.session_state.get("quick_job_details_expanded"):
+        return
+    with st.expander("当前 Job 详情", expanded=True):
+        st.write(f"Job ID：{job.get('job_id')}")
+        st.write(f"状态：{job.get('status')}")
+        st.write(f"真实进度：{job.get('progress')}%" if job.get("progress") is not None else "真实进度：未提供")
+        st.write(f"创建时间：{job.get('created_at') or '未记录'}")
+        st.write(f"开始时间：{job.get('started_at') or '尚未开始'}")
+        if job.get("error_message"):
+            st.write(f"当前阶段 / 错误信息：{job['error_message']}")
+
+
+def render_quick_job_waiting_actions(job):
+    back_col, refresh_col, details_col = st.columns(3)
+    with back_col:
+        st.button(
+            "返回工作台，任务后台继续",
+            key="quick_job_return_dashboard",
+            use_container_width=True,
+            on_click=quick_return_dashboard_callback,
+        )
+    with refresh_col:
+        st.button(
+            "刷新任务状态",
+            key="quick_job_refresh_status",
+            use_container_width=True,
+            on_click=quick_refresh_job_status_callback,
+        )
+    with details_col:
+        st.button(
+            "查看任务详情",
+            key="quick_job_show_details",
+            use_container_width=True,
+            on_click=quick_show_job_details_callback,
+        )
+    render_quick_job_details(job)
+
+
+def render_quick_auto_training_page():
+    render_step_intro("training")
+    job = get_active_quick_training_job()
+    if not job:
+        st.error("未找到当前快速建模 Job，请返回上传步骤重新提交。")
+        st.button(
+            "返回修改并重新提交",
+            key="quick_job_missing_retry",
+            type="primary",
+            on_click=quick_retry_after_failure_callback,
+        )
+        return
+
+    status = job.get("status")
+    action_message = st.session_state.get("quick_job_action_message")
+    if action_message:
+        st.warning(action_message)
+    if status == "queued":
+        st.markdown("## 快速建模任务已提交")
+        st.info("训练任务已提交，正在等待 Worker 处理")
+        st.caption(f"Job ID：{job['job_id']} · 等待执行")
+        render_quick_job_waiting_actions(job)
+        st.button(
+            "取消任务并改为手动配置",
+            key="quick_job_cancel_and_configure",
+            use_container_width=True,
+            on_click=quick_cancel_queued_job_and_configure_callback,
+        )
+        return
+
+    if status == "running":
+        st.markdown("## 正在执行快速医学建模")
+        current_stage = job.get("error_message") or "Worker 已领取任务，正在训练"
+        st.info(f"正在训练 · {current_stage}")
+        progress = job.get("progress")
+        if progress is not None and int(progress) > 0:
+            st.progress(clamp_progress_value(int(progress) / 100), text=f"真实 Job 进度 {int(progress)}%")
+        st.caption(f"Job ID：{job['job_id']}")
+        render_quick_job_waiting_actions(job)
+        st.caption("任务已开始执行，当前取消 API 不支持取消 running Job；可返回工作台让任务继续运行。")
+        return
+
+    if status == "success":
+        if not st.session_state.get("training_completed"):
+            load_training_job_result_into_session(job)
+        st.markdown("## 快速建模完成")
+        st.success("建模完成，结果和报告数据已生成。")
+        result_col, report_col, home_col = st.columns(3)
+        with result_col:
+            st.button(
+                "查看建模结果",
+                key="quick_job_view_results",
+                type="primary",
+                use_container_width=True,
+                on_click=quick_view_results_callback,
+            )
+        with report_col:
+            st.button(
+                "进入报告",
+                key="quick_job_open_report",
+                use_container_width=True,
+                on_click=quick_open_report_callback,
+            )
+        with home_col:
+            st.button(
+                "返回工作台",
+                key="quick_job_success_return_dashboard",
+                use_container_width=True,
+                on_click=quick_return_dashboard_callback,
+            )
+        if st.session_state.get("quick_auto_show_results") and st.session_state.get("model_metrics") is not None:
+            metrics_df = st.session_state["model_metrics"]
+            st.markdown("### 建模结果")
+            render_dashboard_metric_cards(metrics_df, key_prefix="quick_auto_results")
+            render_dataframe(round_numeric_df(metrics_df), key="quick_auto_metrics", height=260, hide_index=True)
+            render_best_model_selection_panel("quick_auto_results")
+        return
+
+    if status in {"failed", "cancelled"}:
+        st.markdown("## 快速建模失败" if status == "failed" else "## 快速建模任务已取消")
+        st.error(job.get("error_message") or "任务失败，请检查数据与目标变量后重新提交。")
+        reason_col, modify_col, resubmit_col = st.columns(3)
+        with reason_col:
+            st.button(
+                "查看失败原因",
+                key="quick_job_failure_details",
+                use_container_width=True,
+                on_click=quick_show_job_details_callback,
+            )
+        with modify_col:
+            st.button(
+                "返回修改配置",
+                key="quick_job_retry",
+                use_container_width=True,
+                on_click=quick_retry_after_failure_callback,
+            )
+        with resubmit_col:
+            st.button(
+                "重新提交任务",
+                key="quick_job_resubmit",
+                type="primary",
+                use_container_width=True,
+                disabled=not bool(st.session_state.get("target_column")),
+                on_click=run_quick_medical_analysis,
+                args=(st.session_state.get("target_column"),),
+            )
+        render_quick_job_details(job)
+        return
+
+    st.info(f"任务当前状态：{status or '未知'}")
+
+
 def render_training_page():
     if st.session_state.get("task_mode") == "standard":
         render_standard_training_page()
+        return
+    if st.session_state.get("task_mode") == "quick" and st.session_state.get("quick_execution_path") == "auto":
+        render_quick_auto_training_page()
         return
     render_step_intro("training")
     render_data_source_status()
@@ -7707,14 +8474,19 @@ def render_export_page():
         metrics_df = st.session_state.get("model_metrics")
     if metrics_df is None or len(metrics_df) == 0 or not st.session_state.get("best_model_name"):
         st.info("无法生成报告：请先完成模型训练并生成模型对比结果。")
-        if st.button("返回模型训练与对比", key="btn_back_to_training_from_report", type="primary"):
-            if st.session_state.get("task_mode") == "omics_biomarker_modeling":
-                target_step = "omics_training"
-            elif st.session_state.get("task_mode") == "clinical_metabolomics_modeling":
-                target_step = "cm_feature_count"
-            else:
-                target_step = "training"
-            go_to_step(active_step_index_by_id(target_step), validate_prior=False)
+        if st.session_state.get("task_mode") == "omics_biomarker_modeling":
+            target_step = "omics_training"
+        elif st.session_state.get("task_mode") == "clinical_metabolomics_modeling":
+            target_step = "cm_feature_count"
+        else:
+            target_step = "training"
+        st.button(
+            "返回模型训练与对比",
+            key="btn_back_to_training_from_report",
+            type="primary",
+            on_click=workflow_jump_callback,
+            args=(active_step_index_by_id(target_step),),
+        )
         return
     st.session_state["has_results"] = True
     st.session_state["report_ready"] = True
@@ -7950,7 +8722,8 @@ def render_current_step_safely(render_func):
             st.exception(exc)
 
 
-def render_current_step_page(step_id):
+def _render_current_step_renderer(step_id):
+    _workflow_debug("CURRENT_STEP_DISPATCH", step_id=step_id)
     if step_id == "task":
         render_task_page()
     elif step_id == "upload":
@@ -8017,21 +8790,71 @@ def render_current_step_page(step_id):
         render_external_page()
     elif step_id == "report":
         render_export_page()
+    _workflow_debug("CURRENT_STEP_RENDER_DONE", step_id=step_id)
 
 
-def main():
+def render_current_step_page(step_id):
+    renderer_names = {
+        "task": "render_task_page",
+        "upload": "render_upload_page",
+        "omics_upload": "render_omics_upload_page",
+        "qc": "render_qc_page",
+        "omics_qc": "render_omics_qc_page",
+        "medical_config": "render_medical_config_page",
+        "cm_partition": "render_clinical_metabolomics_partition_page",
+        "cm_fixed": "render_fixed_clinical_features_page",
+        "cm_outcome": "render_clinical_metabolomics_outcome_page",
+        "omics_outcome": "render_omics_outcome_page",
+        "missing": "render_missing_page",
+        "candidate_features": "render_candidate_features_page",
+        "cm_preprocess": "render_clinical_metabolomics_preprocess_page",
+        "omics_preprocess": "render_omics_preprocess_page",
+        "omics_prefilter": "render_omics_prefilter_page",
+        "cm_screening": "render_clinical_metabolomics_feature_screening_page",
+        "omics_lasso": "render_omics_lasso_page",
+        "model_config": "render_model_config_page",
+        "training": "render_training_page",
+        "omics_training": "render_omics_training_page",
+        "cm_modeling": "render_clinical_metabolomics_modeling_page",
+        "model_compare": "render_model_compare_page",
+        "omics_compare": "render_omics_compare_page",
+        "cm_feature_count": "render_clinical_metabolomics_feature_count_compare_page",
+        "cm_best_model": "render_clinical_metabolomics_best_model_page",
+        "best_model": "render_best_model_page",
+        "feature_selection": "render_feature_selection_page",
+        "interpretation": "render_feature_topk_page",
+        "topk": "render_feature_topk_page",
+        "omics_interpretation": "render_omics_interpretation_page",
+        "clinical_eval": "render_medical_eval_page",
+        "external": "render_external_page",
+        "report": "render_export_page",
+    }
+    renderer_name = renderer_names.get(step_id, f"unknown_{step_id}")
+    return _perf_call(
+        f"renderer.{renderer_name}",
+        _render_current_step_renderer,
+        step_id,
+    )
+
+
+def _main_impl():
     print("=== MAIN START ===")
-    platform.initialize_database()
-    job_service.init_jobs_db()
-    inject_css()
+    _workflow_debug("MAIN_START")
+    _perf_call("platform.initialize_database", platform.initialize_database)
+    _perf_call("job_service.init_jobs_db", job_service.init_jobs_db)
+    _perf_call("inject_css", inject_css)
     require_app_password()
     init_session_state()
     if "chinese_font_checked" not in st.session_state:
         st.session_state["chinese_font_name"] = configure_matplotlib_chinese_font()
         st.session_state["chinese_font_checked"] = True
-    require_user_login()
-    if render_platform_navigation():
+    _perf_call("require_user_login", require_user_login)
+    _workflow_debug("BEFORE_PLATFORM_NAVIGATION")
+    if _perf_call("render_platform_navigation", render_platform_navigation):
+        _workflow_debug("AFTER_PLATFORM_NAVIGATION", navigation_handled=True)
+        _workflow_debug("MAIN_RETURN", route=st.session_state.get("current_view"))
         return
+    _workflow_debug("AFTER_PLATFORM_NAVIGATION", navigation_handled=False)
     init_wizard_state()
     if st.session_state.get("current_view") == "modeling":
         st.session_state["page_mode"] = "workflow"
@@ -8040,11 +8863,26 @@ def main():
     st.markdown('<div id="app-top-anchor"></div>', unsafe_allow_html=True)
     scroll_to_top_if_needed()
     if st.session_state.get("page_mode") == "home":
-        render_home_page()
+        _perf_call("dashboard.render", render_home_page)
+        _workflow_debug("MAIN_RETURN", route="home")
         return
     print("=== BEFORE WORKFLOW ===")
-    render_workflow_page()
+    _workflow_debug("BEFORE_WORKFLOW")
+    _perf_call("render_workflow_page", render_workflow_page)
     print("=== AFTER WORKFLOW ===")
+    _workflow_debug("AFTER_WORKFLOW")
+    _workflow_debug("MAIN_END")
+
+
+def main():
+    run_id = uuid.uuid4().hex[:12]
+    run_token = _PERF_RUN_ID.set(run_id)
+    started_at = time.perf_counter()
+    try:
+        return _main_impl()
+    finally:
+        _perf_debug("MAIN_TOTAL", started_at, run_id=run_id)
+        _PERF_RUN_ID.reset(run_token)
 
 
 if __name__ == "__main__":

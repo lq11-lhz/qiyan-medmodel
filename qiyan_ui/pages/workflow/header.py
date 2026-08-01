@@ -15,13 +15,13 @@ def render_workflow_header(
 ):
     """Render workflow branding, status summaries, and the home action."""
     status_strip = (
-        f'<div class="status-compact"><span class="status-dot"></span><span>数据</span><strong>{data_status}</strong></div>'
-        f'<div class="status-compact"><span class="status-dot"></span><span>模型</span><strong>{model_status}</strong></div>'
-        f'<div class="status-compact"><span class="status-dot"></span><span>报告</span><strong>{report_status}</strong></div>'
+        f'<div class="status-compact"><span class="status-dot"></span><span class="status-label">数据</span><strong>{data_status}</strong></div>'
+        f'<div class="status-compact"><span class="status-dot"></span><span class="status-label">模型</span><strong>{model_status}</strong></div>'
+        f'<div class="status-compact"><span class="status-dot"></span><span class="status-label">报告</span><strong>{report_status}</strong></div>'
     )
     with st.container(key="qiyan_workflow_header"):
         brand_col, status_col, action_col = st.columns(
-            [1.28, 1.04, 0.28],
+            [1.18, 1.14, 0.28],
             gap="small",
             vertical_alignment="center",
         )
@@ -41,5 +41,9 @@ def render_workflow_header(
         with status_col:
             st.markdown(f'<div class="status-strip">{status_strip}</div>', unsafe_allow_html=True)
         with action_col:
-            if st.button("返回首页", key="workflow_return_home", use_container_width=True):
-                on_return_home()
+            st.button(
+                "返回首页",
+                key="workflow_return_home",
+                use_container_width=True,
+                on_click=on_return_home,
+            )

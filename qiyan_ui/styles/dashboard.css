@@ -87,12 +87,28 @@ div.st-key-dashboard_hero_card_native div.stButton > button:not([kind="primary"]
 div.st-key-dashboard_hero_actions {
     margin-top:24px;
 }
-div.st-key-hero_start_modeling div.stButton > button,
-div.st-key-hero_open_guide div.stButton > button {
+div.st-key-dashboard_hero_actions div[data-testid="stHorizontalBlock"] {
+    justify-content:flex-start; align-items:center; gap:18px !important; flex-wrap:nowrap;
+}
+div.st-key-dashboard_hero_card_native div.st-key-dashboard_hero_actions div[data-testid="stHorizontalBlock"] > div[data-testid="stColumn"] {
+    flex:0 0 auto !important; width:auto !important; min-width:0 !important;
+}
+div.st-key-hero_continue_active_task { width:196px !important; }
+div.st-key-hero_start_new_modeling,
+div.st-key-hero_start_modeling { width:180px !important; }
+div.st-key-hero_continue_active_task div.stButton,
+div.st-key-hero_start_new_modeling div.stButton,
+div.st-key-hero_start_modeling div.stButton { width:100%; }
+div.st-key-hero_continue_active_task div.stButton > button,
+div.st-key-hero_start_new_modeling div.stButton > button,
+div.st-key-hero_start_modeling div.stButton > button {
+    width:100% !important; white-space:nowrap !important;
     font-size:17px !important; font-weight:600 !important;
 }
-div.st-key-hero_start_modeling div.stButton > button p,
-div.st-key-hero_open_guide div.stButton > button p {
+div.st-key-hero_continue_active_task div.stButton > button p,
+div.st-key-hero_start_new_modeling div.stButton > button p,
+div.st-key-hero_start_modeling div.stButton > button p {
+    margin:0 !important; white-space:nowrap !important; word-break:keep-all !important;
     font-size:17px !important; font-weight:600 !important;
 }
 div.st-key-dashboard_hero_card_native div[data-testid="stImage"] img {
@@ -234,11 +250,13 @@ div.st-key-onboarding_navigation_button div.stButton > button {
         font-size: 15px !important;
     }
 
+    div.st-key-hero_continue_active_task div.stButton > button,
+    div.st-key-hero_start_new_modeling div.stButton > button,
     div.st-key-hero_start_modeling div.stButton > button,
-    div.st-key-hero_open_guide div.stButton > button,
-    div.st-key-hero_start_modeling div.stButton > button p,
-    div.st-key-hero_open_guide div.stButton > button p {
-        font-size: 15px !important;
+    div.st-key-hero_continue_active_task div.stButton > button p,
+    div.st-key-hero_start_new_modeling div.stButton > button p,
+    div.st-key-hero_start_modeling div.stButton > button p {
+        font-size: 17px !important;
     }
 
     div.st-key-dashboard_hero_card_native div[data-testid="stImage"] img,

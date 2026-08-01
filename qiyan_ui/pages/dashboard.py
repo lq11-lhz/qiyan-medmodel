@@ -24,8 +24,8 @@ def render_app_shell(inner_html):
     )
 
 
-def qiyan_brand_html():
-    lockup_uri = image_data_uri(str(DASHBOARD_BRAND_LOCKUP_PATH))
+def qiyan_brand_html(image_data_uri_func=image_data_uri):
+    lockup_uri = image_data_uri_func(str(DASHBOARD_BRAND_LOCKUP_PATH))
     if lockup_uri:
         return f'<img class="qiyan-hero-brand-image" src="{lockup_uri}" alt="启研智模" />'
     return (
@@ -36,8 +36,8 @@ def qiyan_brand_html():
     )
 
 
-def render_dashboard_onboarding_card():
-    onboarding_uri = image_data_uri(str(DASHBOARD_ONBOARDING_PATH))
+def render_dashboard_onboarding_card(image_data_uri_func=image_data_uri):
+    onboarding_uri = image_data_uri_func(str(DASHBOARD_ONBOARDING_PATH))
     onboarding_image = f'<img class="qiyan-onboarding-image" src="{onboarding_uri}" alt="新手引导流程" />' if onboarding_uri else ""
     return f"""
 <section class="qiyan-onboarding-card">
@@ -56,15 +56,24 @@ def render_dashboard_onboarding_card():
     """
 
 
-def render_dashboard_home():
-    return render_dashboard_onboarding_card()
+def render_dashboard_home(image_data_uri_func=image_data_uri):
+    return render_dashboard_onboarding_card(image_data_uri_func)
 
 
-def render_dashboard_hero_native(navigate_to_func):
+def render_dashboard_hero_native(
+    navigate_to_func,
+    start_new_modeling_callback,
+    continue_active_task_callback,
+    active_job=None,
+    image_data_uri_func=image_data_uri,
+):
     with st.container(key="dashboard_hero_card_native"):
         copy_col, visual_col = st.columns([0.95, 1.05], gap="large")
         with copy_col:
-            st.markdown(f'<div class="qiyan-hero-brand">{qiyan_brand_html()}</div>', unsafe_allow_html=True)
+            st.markdown(
+                f'<div class="qiyan-hero-brand">{qiyan_brand_html(image_data_uri_func)}</div>',
+                unsafe_allow_html=True,
+            )
             st.markdown(
                 """
 <div class="qiyan-hero-pill">数据建模与验证中心</div>
@@ -78,13 +87,33 @@ def render_dashboard_hero_native(navigate_to_func):
                 unsafe_allow_html=True,
             )
             with st.container(key="dashboard_hero_actions"):
-                btn_col1, btn_col2, btn_spacer = st.columns([1.05, 1.25, 3.7])
-                with btn_col1:
-                    if st.button("▷  开始建模", key="hero_start_modeling", type="primary", use_container_width=True):
-                        navigate_to_func("modeling")
-                with btn_col2:
-                    if st.button("查看新手引导", key="hero_open_guide", use_container_width=True):
-                        navigate_to_func("guide")
+                if active_job and active_job.get("status") in {"queued", "running"}:
+                    btn_col1, btn_col2 = st.columns([196, 180], gap="medium")
+                    with btn_col1:
+                        st.button(
+                            "继续当前任务",
+                            key="hero_continue_active_task",
+                            type="primary",
+                            on_click=continue_active_task_callback,
+                            args=(
+                                active_job.get("job_id"),
+                                active_job.get("status"),
+                                (active_job.get("config") or {}).get("platform_task_id"),
+                            ),
+                        )
+                    with btn_col2:
+                        st.button(
+                            "开始新的建模",
+                            key="hero_start_new_modeling",
+                            on_click=start_new_modeling_callback,
+                        )
+                else:
+                    st.button(
+                        "▷  开始建模",
+                        key="hero_start_modeling",
+                        type="primary",
+                        on_click=start_new_modeling_callback,
+                    )
         with visual_col:
             if DASHBOARD_HERO_PATH.exists():
                 st.image(str(DASHBOARD_HERO_PATH), use_container_width=True)
@@ -96,9 +125,21 @@ def render_onboarding_navigation_button(navigate_to_func):
             navigate_to_func("guide")
 
 
-def render_home_page(navigate_to_func):
+def render_home_page(
+    navigate_to_func,
+    start_new_modeling_callback,
+    continue_active_task_callback,
+    active_job=None,
+    image_data_uri_func=image_data_uri,
+):
     st.markdown('<div class="qiyan-dashboard-marker"></div>', unsafe_allow_html=True)
     with st.container(key="dashboard_home_native"):
-        render_dashboard_hero_native(navigate_to_func)
-        st.markdown(render_dashboard_home(), unsafe_allow_html=True)
+        render_dashboard_hero_native(
+            navigate_to_func,
+            start_new_modeling_callback,
+            continue_active_task_callback,
+            active_job=active_job,
+            image_data_uri_func=image_data_uri_func,
+        )
+        st.markdown(render_dashboard_home(image_data_uri_func), unsafe_allow_html=True)
         render_onboarding_navigation_button(navigate_to_func)

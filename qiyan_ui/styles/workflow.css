@@ -99,733 +99,592 @@ input[type="checkbox"]:checked { accent-color:var(--qiyan-accent) !important; }
     .qiyan-hero-actions { flex-direction:column; align-items:stretch; }
 }
 
-/* Workflow visual system: every selector is page-scoped. */
+/* Workflow visual system. */
 .stApp:has(.qiyan-workflow-page-marker) {
-    overflow-x:hidden;
-    background:
-        radial-gradient(circle at 88% 0%, rgba(202, 228, 255, 0.7), transparent 32%),
+    box-sizing:border-box;
+    background:radial-gradient(circle at 88% 0%, rgba(202,228,255,.72), transparent 32%),
         linear-gradient(145deg, #f7fbff 0%, #eef6ff 54%, #f9fcff 100%);
 }
 
-.block-container:has(.qiyan-workflow-page-marker) {
-    box-sizing:border-box;
-    width:100%;
-    max-width:none;
-    padding:18px 28px 18px 34px !important;
-    overflow-x:hidden;
+.stApp:has(.qiyan-workflow-page-marker) .qiyan-workflow-page-marker,
+.stApp:has(.qiyan-workflow-page-marker) div.st-key-qiyan_workflow_stage_nav > [data-testid="stElementContainer"]:has(.workflow-nav-mode) {
+    display:none;
 }
 
-.block-container:has(.qiyan-workflow-page-marker) .qiyan-workflow-page-marker { display:none; }
-
-.block-container:has(.qiyan-workflow-page-marker) > div[data-testid="stVerticalBlockBorderWrapper"] > div[data-testid="stVerticalBlock"] {
-    gap:0;
+/* Width chain 1: root to shell. */
+.stApp:has(.qiyan-workflow-page-marker) :is(
+    [data-testid="stAppViewContainer"],
+    [data-testid="stMain"],
+    [data-testid="stMainBlockContainer"],
+    div.st-key-qiyan_workflow_shell
+),
+.stApp:has(.qiyan-workflow-page-marker) [data-testid="stMainBlockContainer"] > :is(
+    [data-testid="stVerticalBlock"],
+    [data-testid="stVerticalBlockBorderWrapper"]
+),
+.stApp:has(.qiyan-workflow-page-marker) div.st-key-qiyan_workflow_shell > :is(
+    [data-testid="stLayoutWrapper"],
+    [data-testid="stElementContainer"],
+    [data-testid="stVerticalBlockBorderWrapper"]
+) {
+    box-sizing:border-box !important;
+    width:100% !important;
+    max-width:none !important;
+    min-width:0 !important;
 }
 
-.block-container:has(.qiyan-workflow-page-marker) > div[data-testid="stVerticalBlockBorderWrapper"] > div[data-testid="stVerticalBlock"] > div[data-testid="stElementContainer"]:has(iframe[height="0"]) {
-    height:0;
-    overflow:hidden;
-    line-height:0;
+/* Width chain 2: main panel, its regions, and the task-stage content rail. */
+.stApp:has(.qiyan-workflow-page-marker) :is(
+    div.st-key-qiyan_workflow_main_panel,
+    div.st-key-qiyan_workflow_step_header,
+    div.st-key-qiyan_workflow_workspace_content,
+    div.st-key-qiyan_workflow_footer,
+    div.st-key-workflow_task_stage
+),
+.stApp:has(.qiyan-workflow-page-marker) div.st-key-qiyan_workflow_main_panel > :is(
+    [data-testid="stLayoutWrapper"],
+    [data-testid="stElementContainer"],
+    [data-testid="stVerticalBlockBorderWrapper"]
+),
+.stApp:has(.qiyan-workflow-page-marker) div.st-key-qiyan_workflow_workspace_content > :is(
+    [data-testid="stLayoutWrapper"],
+    [data-testid="stElementContainer"],
+    [data-testid="stVerticalBlockBorderWrapper"]
+):has(> div.st-key-workflow_task_stage) {
+    box-sizing:border-box !important;
+    width:100% !important;
+    max-width:none !important;
+    min-width:0 !important;
+    margin:0 !important;
+    align-self:stretch !important;
 }
 
-.block-container:has(.qiyan-workflow-page-marker) div.st-key-qiyan_workflow_shell {
-    gap:10px;
+.stApp:has(.qiyan-workflow-page-marker) div.st-key-workflow_task_stage,
+.stApp:has(.qiyan-workflow-page-marker) div.st-key-workflow_task_stage > :is(
+    [data-testid="stLayoutWrapper"],
+    [data-testid="stElementContainer"],
+    [data-testid="stVerticalBlockBorderWrapper"]
+):has(> div.st-key-task_mode_label),
+.stApp:has(.qiyan-workflow-page-marker) div.st-key-task_mode_label,
+.stApp:has(.qiyan-workflow-page-marker) div.st-key-task_mode_label > :is(
+    [data-testid="stLayoutWrapper"],
+    [data-testid="stElementContainer"]
+),
+.stApp:has(.qiyan-workflow-page-marker) div.st-key-task_mode_label [data-testid="stRadio"],
+.stApp:has(.qiyan-workflow-page-marker) div.st-key-task_mode_label [data-testid="stRadio"] > div {
+    box-sizing:border-box !important;
+    width:100% !important;
+    max-width:none !important;
+    min-width:0 !important;
+    align-self:stretch !important;
 }
 
-.block-container:has(.qiyan-workflow-page-marker) div.st-key-qiyan_workflow_header {
-    box-sizing:border-box;
-    width:100%;
-    min-height:72px;
-    padding:6px 18px;
-    border:1px solid rgba(176, 205, 237, 0.82);
-    border-radius:22px;
-    background:rgba(255, 255, 255, 0.96);
-    box-shadow:0 12px 30px rgba(43, 101, 166, 0.08);
-}
-
-.block-container:has(.qiyan-workflow-page-marker) div.st-key-qiyan_workflow_header div[data-testid="stHorizontalBlock"] {
-    align-items:center;
-}
-
-.block-container:has(.qiyan-workflow-page-marker) .brand-lockup {
-    display:flex;
-    align-items:center;
-    gap:12px;
-    min-width:0;
-}
-
-.block-container:has(.qiyan-workflow-page-marker) .brand-mark {
-    display:flex;
-    flex:0 0 auto;
-    align-items:center;
-    justify-content:center;
-    width:58px;
-    height:58px;
-    overflow:hidden;
-    border:1px solid #c8ddf3;
-    border-radius:18px;
-    background:linear-gradient(145deg, #f7fbff, #eaf4ff);
-    box-shadow:0 7px 18px rgba(33, 108, 184, 0.1);
-}
-
-.block-container:has(.qiyan-workflow-page-marker) .brand-mark .mascot-logo {
-    display:block;
-    width:66px;
-    height:66px;
-    object-fit:cover;
-}
-
-.block-container:has(.qiyan-workflow-page-marker) .brand-copy { min-width:0; }
-
-.block-container:has(.qiyan-workflow-page-marker) .brand-name {
-    color:#071a40;
-    font-family:"STZhongsong", "华文中宋", "Songti SC", "Noto Serif SC", "Source Han Serif SC", "SimSun", serif;
-    font-size:23px;
-    font-weight:680;
-    line-height:1.08;
-}
-
-.block-container:has(.qiyan-workflow-page-marker) .brand-en {
-    margin-top:5px;
-    color:#607895;
-    font-size:13px;
-    font-weight:620;
-    line-height:1;
-}
-
-.block-container:has(.qiyan-workflow-page-marker) .status-strip {
-    display:grid;
-    grid-template-columns:repeat(3, minmax(0, 1fr));
-    overflow:hidden;
-    border:1px solid #d4e4f5;
-    border-radius:15px;
-    background:#f7fbff;
-}
-
-.block-container:has(.qiyan-workflow-page-marker) .status-compact {
-    display:grid;
-    grid-template-columns:auto auto;
-    align-items:center;
-    justify-content:center;
-    column-gap:7px;
-    min-width:0;
-    min-height:44px;
-    padding:5px 12px;
-    color:#6b7f98;
-    font-size:11px;
-    line-height:1.15;
-    white-space:nowrap;
-}
-
-.block-container:has(.qiyan-workflow-page-marker) .status-compact + .status-compact {
-    border-left:1px solid #d9e7f5;
-}
-
-.block-container:has(.qiyan-workflow-page-marker) .status-dot {
-    grid-row:1 / span 2;
-    width:7px;
-    height:7px;
-    border-radius:50%;
-    background:#1478e5;
-    box-shadow:0 0 0 4px rgba(20, 120, 229, 0.1);
-}
-
-.block-container:has(.qiyan-workflow-page-marker) .status-compact strong {
-    grid-column:2;
-    color:#102d52;
-    font-size:13px;
-    font-weight:780;
-}
-
-.block-container:has(.qiyan-workflow-page-marker) div.st-key-workflow_return_home div.stButton > button {
-    min-height:40px !important;
-    height:40px !important;
-    border:1px solid #6ba8ef !important;
-    border-radius:11px !important;
-    background:#ffffff !important;
-    color:#0870e8 !important;
-    box-shadow:none !important;
-    font-size:14px !important;
-    font-weight:720 !important;
-    white-space:nowrap;
-}
-
-.block-container:has(.qiyan-workflow-page-marker) div.st-key-workflow_return_home div.stButton > button:hover {
-    border-color:#247fdf !important;
-    background:#f1f7ff !important;
-    color:#075fc3 !important;
-}
-
-.block-container:has(.qiyan-workflow-page-marker) div.st-key-qiyan_workflow_stepper {
-    box-sizing:border-box;
-    width:100%;
-    min-width:0;
-    min-height:58px;
-    padding:5px 24px;
-    border:1px solid rgba(180, 207, 236, 0.82);
+div.st-key-qiyan_workflow_header {
+    padding:8px 20px;
+    border:1px solid rgba(188,211,236,.75);
     border-radius:20px;
-    background:rgba(255, 255, 255, 0.94);
-    box-shadow:0 9px 24px rgba(47, 105, 170, 0.06);
+    background:rgba(255,255,255,.97);
+    box-shadow:0 7px 20px rgba(43,101,166,.055);
 }
 
-.block-container:has(.qiyan-workflow-page-marker) div.st-key-qiyan_workflow_step_track_short,
-.block-container:has(.qiyan-workflow-page-marker) div.st-key-qiyan_workflow_step_track_long {
-    min-width:0;
-    overflow-y:hidden;
-    padding:0;
+div.st-key-qiyan_workflow_header :is(
+    [data-testid="stHorizontalBlock"],
+    [data-testid="stColumn"],
+    [data-testid="stLayoutWrapper"],
+    [data-testid="stVerticalBlock"],
+    [data-testid="stElementContainer"]
+) {
+    min-height:0;
 }
 
-.block-container:has(.qiyan-workflow-page-marker) div.st-key-qiyan_workflow_step_track_short {
-    overflow-x:hidden;
+div.st-key-qiyan_workflow_header [data-testid="stHorizontalBlock"],
+div.st-key-qiyan_workflow_header [data-testid="stColumn"] {
+    align-items:center;
 }
 
-.block-container:has(.qiyan-workflow-page-marker) div.st-key-qiyan_workflow_step_track_long {
-    overflow-x:auto;
-    overscroll-behavior-inline:contain;
-    scrollbar-color:#bdd2e8 transparent;
-    scrollbar-width:thin;
-}
-
-.block-container:has(.qiyan-workflow-page-marker) div.st-key-qiyan_workflow_step_track_long::-webkit-scrollbar { height:4px; }
-.block-container:has(.qiyan-workflow-page-marker) div.st-key-qiyan_workflow_step_track_long::-webkit-scrollbar-thumb {
-    border-radius:999px;
-    background:#bdd2e8;
-}
-
-.block-container:has(.qiyan-workflow-page-marker) div.st-key-qiyan_workflow_step_track_short div[data-testid="stHorizontalBlock"],
-.block-container:has(.qiyan-workflow-page-marker) div.st-key-qiyan_workflow_step_track_long div[data-testid="stHorizontalBlock"] {
-    align-items:stretch;
-    min-width:max-content;
-    gap:0;
-}
-
-.block-container:has(.qiyan-workflow-page-marker) div.st-key-qiyan_workflow_step_track_short div[data-testid="stColumn"] {
-    flex:1 1 0 !important;
-    width:auto !important;
-    min-width:0;
-}
-
-.block-container:has(.qiyan-workflow-page-marker) div.st-key-qiyan_workflow_step_track_long div[data-testid="stColumn"] {
-    flex:0 0 118px !important;
-    width:118px !important;
-    min-width:118px;
-}
-
-.block-container:has(.qiyan-workflow-page-marker) div[class*="st-key-qiyan_workflow_step_node_"] {
+div.st-key-qiyan_workflow_header [data-testid="stColumn"] {
     display:flex;
-    flex-direction:row;
-    align-items:center;
-    justify-content:center;
-    gap:6px;
-    min-width:0;
-    min-height:32px;
-    background:linear-gradient(#cedceb, #cedceb) center 15px / 100% 1px no-repeat;
 }
 
-.block-container:has(.qiyan-workflow-page-marker) div[class*="st-key-qiyan_workflow_step_node_"] > [data-testid="stElementContainer"] {
-    flex:0 1 auto;
-    width:auto !important;
-    min-width:0;
-}
-
-.block-container:has(.qiyan-workflow-page-marker) div[class*="st-key-qiyan_workflow_step_node_"] [data-testid="stMarkdownContainer"] {
-    margin:0;
-}
-
-.block-container:has(.qiyan-workflow-page-marker) .workflow-step-index {
-    display:inline-flex;
-    flex:0 0 auto;
-    align-items:center;
-    justify-content:center;
-    box-sizing:border-box;
-    width:32px;
-    height:32px;
-    border:1px solid #cedceb;
-    border-radius:50%;
-    background:#f8fbff;
-    color:#60738b;
-    font-size:11px;
-    font-weight:800;
-    line-height:1;
-}
-
-.block-container:has(.qiyan-workflow-page-marker) div[class*="st-key-qiyan_workflow_step_node_"] div.stButton {
-    flex:0 1 auto;
-    min-width:0;
-    background:#ffffff;
-}
-
-.block-container:has(.qiyan-workflow-page-marker) div[class*="st-key-qiyan_workflow_step_node_"] div.stButton > button {
-    width:auto;
-    min-width:0;
-    min-height:32px !important;
-    height:32px !important;
-    padding:0 4px !important;
-    border:0 !important;
-    border-radius:0 !important;
-    background:#ffffff !important;
-    color:#526980 !important;
-    box-shadow:none !important;
-    font-size:12px !important;
-    font-weight:680 !important;
-    white-space:nowrap;
-}
-
-.block-container:has(.qiyan-workflow-page-marker) div[class*="st-key-qiyan_workflow_step_node_"] div.stButton > button:disabled {
-    opacity:1;
-    cursor:default;
-}
-
-.block-container:has(.qiyan-workflow-page-marker) div[class*="st-key-qiyan_workflow_step_node_active_"] .workflow-step-index {
-    border-color:#0d73e7;
-    background:#0d73e7;
-    color:#ffffff;
-    box-shadow:0 0 0 4px rgba(13, 115, 231, 0.1);
-}
-
-.block-container:has(.qiyan-workflow-page-marker) div[class*="st-key-qiyan_workflow_step_node_active_"] div.stButton > button:disabled {
-    color:#0870e8 !important;
-    font-weight:800 !important;
-}
-
-.block-container:has(.qiyan-workflow-page-marker) div[class*="st-key-qiyan_workflow_step_node_done_"] .workflow-step-index {
-    border-color:#5b9ce5;
-    background:#ffffff;
-    color:#176fce;
-}
-
-.block-container:has(.qiyan-workflow-page-marker) div[class*="st-key-qiyan_workflow_step_node_done_"] div.stButton > button {
-    color:#275b92 !important;
-}
-
-.block-container:has(.qiyan-workflow-page-marker) div[class*="st-key-qiyan_workflow_step_node_skipped_"] {
-    background:linear-gradient(90deg, #aebfd1 50%, transparent 50%) center 15px / 8px 1px repeat-x;
-}
-
-.block-container:has(.qiyan-workflow-page-marker) div[class*="st-key-qiyan_workflow_step_node_skipped_"] .workflow-step-index {
-    border-style:dashed;
-    background:#f5f8fb;
-    color:#718296;
-}
-
-.block-container:has(.qiyan-workflow-page-marker) div[class*="_pending_"] .workflow-step-index,
-.block-container:has(.qiyan-workflow-page-marker) div[class*="_disabled_"] .workflow-step-index {
-    border-color:#d7e1ec;
-    background:#f7f9fc;
-    color:#718298;
-}
-
-.block-container:has(.qiyan-workflow-page-marker) div[class*="_pending_"] div.stButton > button,
-.block-container:has(.qiyan-workflow-page-marker) div[class*="_disabled_"] div.stButton > button:disabled {
-    color:#52677f !important;
-}
-
-.block-container:has(.qiyan-workflow-page-marker) div.st-key-qiyan_workflow_main_panel {
-    box-sizing:border-box;
+div.st-key-qiyan_workflow_header [data-testid="stColumn"] > :is(
+    [data-testid="stVerticalBlock"],
+    [data-testid="stLayoutWrapper"]
+) {
     width:100%;
-    min-width:0;
-    padding:12px 34px 0;
-    border:1px solid rgba(174, 203, 235, 0.82);
-    border-radius:25px;
-    background:rgba(255, 255, 255, 0.98);
-    box-shadow:0 14px 34px rgba(47, 105, 170, 0.08);
 }
 
-.block-container:has(.qiyan-workflow-page-marker) div.st-key-qiyan_workflow_main_panel {
-    gap:10px;
+.brand-lockup { display:flex; align-items:center; gap:12px; min-width:0; }
+.brand-mark {
+    display:flex; flex:0 0 auto; align-items:center; justify-content:center;
+    width:58px; height:58px; overflow:hidden; border:1px solid #c8ddf3;
+    border-radius:18px; background:linear-gradient(145deg,#f7fbff,#eaf4ff);
+}
+.brand-mark .mascot-logo { display:block; width:100%; height:100%; object-fit:contain; }
+.brand-copy { min-width:0; }
+.brand-name { color:#071a40; font-family:"STZhongsong","华文中宋","Songti SC","Noto Serif SC","SimSun",serif; font-size:23px; font-weight:680; line-height:1.05; }
+.brand-en { margin-top:5px; color:#607895; font-size:12.5px; font-weight:620; line-height:1; }
+.status-strip {
+    display:grid; grid-template-columns:repeat(3,minmax(0,1fr)); width:100%; overflow:hidden;
+    border:1px solid #d6e5f4; border-radius:13px; background:#f9fcff;
+}
+.status-compact {
+    display:grid; grid-template-columns:auto auto; align-items:center; justify-content:center;
+    column-gap:6px; min-width:0; min-height:50px; padding:4px 12px;
+    color:#7890aa; font-size:11px; line-height:1.1; white-space:nowrap;
+}
+.status-compact + .status-compact { border-left:1px solid #dce8f4; }
+.status-dot { grid-row:1 / span 2; width:8px; height:8px; border-radius:50%; background:#1478e5; box-shadow:0 0 0 3px rgba(20,120,229,.09); }
+.status-compact strong { grid-column:2; color:#102d52; font-size:13px; font-weight:750; }
+div.st-key-workflow_return_home div.stButton > button {
+    min-height:42px !important; height:42px !important; border:1px solid #91bdf0 !important;
+    border-radius:10px !important; background:#fff !important; color:#0870e8 !important;
+    box-shadow:none !important; font-size:14px !important; font-weight:720 !important; white-space:nowrap;
+}
+div.st-key-qiyan_workflow_header .brand-lockup,
+div.st-key-qiyan_workflow_header .status-strip,
+div.st-key-qiyan_workflow_header div.st-key-workflow_return_home {
+    transform:translateY(6px);
 }
 
-.block-container:has(.qiyan-workflow-page-marker) .workflow-current-step-intro {
-    margin:0 0 1px;
-    padding:0;
+div.st-key-qiyan_workflow_stage_nav {
+    padding:7px 16px; border:1px solid rgba(194,215,238,.72); border-radius:18px;
+    background:rgba(255,255,255,.96); box-shadow:0 6px 18px rgba(47,105,170,.045); overflow:hidden;
 }
-
-.block-container:has(.qiyan-workflow-page-marker) .workflow-current-step-intro > span {
-    display:inline-flex;
-    align-items:center;
-    min-height:25px;
-    margin-bottom:7px;
-    padding:0 10px;
-    border:1px solid #c9dff6;
-    border-radius:999px;
-    background:#f1f7ff;
-    color:#0870e8;
-    font-size:11px;
-    font-weight:800;
+div.st-key-qiyan_workflow_stage_nav[data-testid="stVerticalBlock"] { gap:0; }
+div.st-key-qiyan_workflow_quick_step_row,
+div.st-key-qiyan_workflow_phase_row,
+div.st-key-qiyan_workflow_quick_step_row [data-testid="stHorizontalBlock"],
+div.st-key-qiyan_workflow_phase_row [data-testid="stHorizontalBlock"] {
+    width:100%; min-width:0;
 }
+div.st-key-qiyan_workflow_quick_step_row [data-testid="stHorizontalBlock"],
+div.st-key-qiyan_workflow_phase_row [data-testid="stHorizontalBlock"] { align-items:center; }
+div.st-key-qiyan_workflow_quick_step_row [data-testid="stColumn"],
+div.st-key-qiyan_workflow_phase_row [data-testid="stColumn"] { position:relative; min-width:0; }
+div.st-key-qiyan_workflow_quick_step_row [data-testid="stColumn"]:not(:last-child)::after,
+div.st-key-qiyan_workflow_phase_row [data-testid="stColumn"]:not(:last-child)::after {
+    content:""; position:absolute; z-index:0; top:50%; right:-8px;
+    width:20px; height:1px; background:#d9e3ed; pointer-events:none;
+}
+div[class*="st-key-qiyan_workflow_quick_step_node_"],
+div[class*="st-key-qiyan_workflow_phase_node_"] {
+    position:relative; z-index:1; display:grid; grid-template-columns:30px minmax(0,1fr);
+    align-items:center; column-gap:7px; width:100%; min-width:0; min-height:48px;
+    padding:3px 5px; border-radius:11px; background:transparent;
+}
+div[class*="st-key-qiyan_workflow_quick_step_node_active_"],
+div[class*="st-key-qiyan_workflow_phase_node_active_"] {
+    background:#f3f8ff; box-shadow:inset 0 0 0 1px #c7def7;
+}
+.workflow-nav-marker { display:inline-flex; width:30px; min-width:30px; }
+.workflow-nav-index {
+    display:inline-flex; align-items:center; justify-content:center; box-sizing:border-box;
+    width:30px; height:30px; border:1px solid #d7e3ef; border-radius:50%;
+    background:#f8fbfe; color:#7b8da2; font-size:11px; font-weight:780; line-height:1;
+}
+div[class*="_active_"] .workflow-nav-index { border-color:#1677e7; background:#1677e7; color:#fff; }
+div[class*="_done_"] .workflow-nav-index { border-color:#b8d4f1; background:#f2f8ff; color:#4f8dce; }
+div[class*="st-key-qiyan_workflow_quick_step_node_"] div.stButton,
+div[class*="st-key-qiyan_workflow_phase_node_"] div.stButton { width:100%; min-width:0; }
+div[class*="st-key-qiyan_workflow_quick_step_node_"] div.stButton > button,
+div[class*="st-key-qiyan_workflow_phase_node_"] div.stButton > button {
+    width:100% !important; min-width:0; min-height:38px !important; height:38px !important;
+    padding:2px 3px !important; border:0 !important; border-radius:0 !important;
+    background:transparent !important; color:#6f8297 !important; box-shadow:none !important;
+    font-size:12.5px !important; font-weight:650 !important; white-space:nowrap;
+    overflow:hidden; text-overflow:ellipsis; word-break:keep-all; text-align:left;
+}
+div[class*="_active_"] div.stButton > button:disabled { color:#0870e8 !important; font-weight:800 !important; opacity:1; }
 
-.block-container:has(.qiyan-workflow-page-marker) .workflow-current-step-intro h1 {
-    margin:0 0 5px !important;
+div.st-key-qiyan_workflow_main_panel {
+    border:1px solid rgba(178,205,233,.78); border-radius:22px;
+    background:#fff; box-shadow:0 12px 28px rgba(47,105,170,.07);
+}
+div.st-key-qiyan_workflow_step_header {
+    padding:16px 36px 14px;
+    border-radius:22px 22px 0 0; background:linear-gradient(180deg,#fff 0%,#fbfdff 100%);
+}
+.workflow-current-step-intro {
+    display:block; width:100%; min-width:0;
+}
+.workflow-current-step-intro > span {
+    display:inline-flex; align-items:center; min-height:23px;
+    margin:0 0 9px; padding:0 10px; border-radius:999px; background:#eef6ff;
+    color:#0870e8; font-size:12px; font-weight:800; white-space:nowrap;
+}
+.workflow-current-step-intro h1 {
+    margin:0 0 4px !important; padding:0 !important; color:#091f43;
+    font-family:"STZhongsong","华文中宋","Songti SC","Noto Serif SC","SimSun",serif;
+    font-size:31px !important; font-weight:680 !important; line-height:1.08;
+}
+.workflow-current-step-intro p { margin:0; color:#61758f; font-size:14px; line-height:1.4; }
+
+div.st-key-qiyan_workflow_workspace_content {
+    padding:8px 36px 12px; row-gap:8px !important;
+}
+div.st-key-qiyan_workflow_status_slot { gap:4px; min-height:0; }
+div.st-key-qiyan_workflow_status_slot:has([data-testid="stProgress"]) {
+    margin:0 0 3px; padding:7px 11px; border:1px solid #d8e7f5;
+    border-radius:10px; background:#f7fbff;
+}
+.step-section-header { display:none; }
+div.st-key-qiyan_workflow_workspace_content > :is(
+    [data-testid="stLayoutWrapper"],
+    [data-testid="stElementContainer"],
+    [data-testid="stVerticalBlockBorderWrapper"]
+):has(.step-section-header) {
+    display:none !important;
+    height:0 !important;
+    min-height:0 !important;
+    margin:0 !important;
     padding:0 !important;
-    color:#091f43;
-    font-family:"STZhongsong", "华文中宋", "Songti SC", "Noto Serif SC", "Source Han Serif SC", "SimSun", serif;
-    font-size:27px !important;
-    font-weight:680 !important;
-    line-height:1.12;
 }
 
-.block-container:has(.qiyan-workflow-page-marker) .workflow-current-step-intro p {
-    margin:0;
-    color:#61758f;
-    font-size:13.5px;
-    line-height:1.42;
+.guide-card,.product-note,.method-tip,.compact-info {
+    box-sizing:border-box; width:100%; min-width:0; margin:0; padding:7px 10px;
+    border:1px solid #d6e5f5; border-radius:10px; background:#f7fbff;
+    color:#405873; font-size:12px; line-height:1.35;
+}
+.guide-card { display:flex; align-items:center; gap:10px; min-height:44px; padding:7px 12px; background:#f4f9ff; }
+.guide-card::before {
+    content:"i"; display:inline-flex; flex:0 0 auto; align-items:center; justify-content:center;
+    width:20px; height:20px; border-radius:50%; background:#1677e7; color:#fff; font-weight:800;
+}
+.guide-card strong { flex:0 0 auto; color:#0870e8; }
+.product-note,.method-tip { background:#eef6ff; border-color:#c9def5; }
+.privacy-notice {
+    display:flex; align-items:center; gap:9px; box-sizing:border-box; min-height:36px;
+    margin:0; padding:7px 10px; border:1px solid #d5e5f5; border-radius:10px;
+    background:#f6faff; color:#60738b; font-size:11.5px; line-height:1.3;
+}
+.privacy-icon {
+    display:flex; flex:0 0 auto; align-items:center; justify-content:center;
+    width:19px; height:19px; border-radius:6px; background:#eaf4ff; color:#0870e8; font-size:9px;
 }
 
-.block-container:has(.qiyan-workflow-page-marker) .step-section-header { display:none; }
-
-.block-container:has(.qiyan-workflow-page-marker) .privacy-notice {
-    display:flex;
-    align-items:center;
-    gap:10px;
-    margin:5px 0 4px;
-    padding:8px 13px;
-    border:1px solid #d5e5f5;
-    border-radius:11px;
-    background:#f6faff;
-    color:#60738b;
-    font-size:12px;
-    line-height:1.4;
-}
-
-.block-container:has(.qiyan-workflow-page-marker) .privacy-icon {
-    display:flex;
-    flex:0 0 auto;
-    align-items:center;
-    justify-content:center;
-    width:20px;
-    height:20px;
-    border-radius:7px;
-    background:#eaf4ff;
-    color:#0870e8;
-    font-size:10px;
-    font-weight:800;
-}
-
-.block-container:has(.qiyan-workflow-page-marker) .guide-card,
-.block-container:has(.qiyan-workflow-page-marker) .product-note,
-.block-container:has(.qiyan-workflow-page-marker) .method-tip,
-.block-container:has(.qiyan-workflow-page-marker) .compact-info {
-    margin:2px 0 4px;
-    padding:9px 13px;
-    border:1px solid #d6e5f5;
-    border-radius:11px;
-    background:#f7fbff;
-    color:#405873;
-    font-size:12.5px;
-    line-height:1.42;
-}
-
-.block-container:has(.qiyan-workflow-page-marker) .guide-card {
-    display:flex;
-    align-items:center;
-    gap:18px;
-    background:#f4f9ff;
-}
-
-.block-container:has(.qiyan-workflow-page-marker) .guide-card strong {
-    flex:0 0 auto;
-    color:#0870e8;
-}
-
-.block-container:has(.qiyan-workflow-page-marker) .product-note,
-.block-container:has(.qiyan-workflow-page-marker) .method-tip {
-    border-color:#c9def5;
-    background:#eef6ff;
-}
-
-.block-container:has(.qiyan-workflow-page-marker) .chart-card-title {
-    margin-bottom:3px;
-    color:#173452;
-    font-size:16px;
-    font-weight:780;
-}
-
-.block-container:has(.qiyan-workflow-page-marker) .chart-card-copy {
-    margin-bottom:10px;
-    color:#667a92;
-    font-size:13px;
-    line-height:1.5;
-}
-
-.block-container:has(.qiyan-workflow-page-marker) .chart-card-note {
-    margin-top:7px;
-    color:#71849a;
-    font-size:12px;
-    line-height:1.45;
-}
-
-.block-container:has(.qiyan-workflow-page-marker) div.st-key-task_mode_label [data-testid="stRadio"] > label {
-    margin-bottom:5px;
+div.st-key-workflow_task_stage .guide-card { transform:translateY(-10px); }
+div.st-key-workflow_task_stage[data-testid="stVerticalBlock"] { gap:12px; }
+div.st-key-workflow_task_stage div.st-key-task_mode_label [data-testid="stRadio"] > label {
+    display:block;
+    position:relative;
+    z-index:1;
+    margin:0 0 8px;
+    padding:0;
     color:#153354;
     font-size:13px;
     font-weight:720;
+    line-height:1.45;
 }
-
-.block-container:has(.qiyan-workflow-page-marker) div.st-key-task_mode_label [data-testid="stRadio"] > div {
-    display:grid;
-    grid-template-columns:repeat(2, minmax(0, 1fr));
-    gap:9px 10px;
+div.st-key-workflow_task_stage div.st-key-task_mode_label [data-testid="stRadio"] > div {
+    display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); width:100%; min-width:0;
+    row-gap:10px; column-gap:12px;
 }
-
-.block-container:has(.qiyan-workflow-page-marker) div.st-key-task_mode_label [data-testid="stRadio"] > div > label {
+div.st-key-workflow_task_stage div.st-key-task_mode_label [data-testid="stRadio"] > div > label {
+    display:flex; align-items:center; gap:11px; box-sizing:border-box; min-width:0; min-height:78px;
+    margin:0; padding:12px 14px; border:1px solid #d3e2f1; border-radius:14px;
+    background:#fff; color:#183653; cursor:pointer;
+}
+div.st-key-workflow_task_stage div.st-key-task_mode_label [data-testid="stRadio"] > div > label::before {
+    content:""; display:inline-flex; order:2; flex:0 0 auto; width:40px; height:40px;
+    border-radius:11px; background-color:#eff6fe; background-position:center;
+    background-repeat:no-repeat; background-size:23px 23px;
+}
+div.st-key-workflow_task_stage div.st-key-task_mode_label [data-testid="stRadio"] > div > label:nth-child(1)::before {
+    background-image:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='%234f7198' stroke-width='1.8' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M6 18 18 6M10 6h8v8'/%3E%3Cpath d='M6.5 13.5 4 16v4h4l2.5-2.5'/%3E%3C/svg%3E");
+}
+div.st-key-workflow_task_stage div.st-key-task_mode_label [data-testid="stRadio"] > div > label:nth-child(2)::before {
+    background-image:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='%234f7198' stroke-width='1.8' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M4 20h16M7 17v-5h3v5M12 17V8h3v9M17 17V4h3v13'/%3E%3C/svg%3E");
+}
+div.st-key-workflow_task_stage div.st-key-task_mode_label [data-testid="stRadio"] > div > label:nth-child(3)::before {
+    background-image:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='%234f7198' stroke-width='1.8' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M9 3h6M10 3v6l-5 9a2 2 0 0 0 1.8 3h10.4A2 2 0 0 0 19 18l-5-9V3'/%3E%3Cpath d='M8 15h8'/%3E%3C/svg%3E");
+}
+div.st-key-workflow_task_stage div.st-key-task_mode_label [data-testid="stRadio"] > div > label:nth-child(4)::before {
+    background-image:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='%234f7198' stroke-width='1.8' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M9.5 14.5 7 17a3.5 3.5 0 1 1-5-5l3-3a3.5 3.5 0 0 1 5 0'/%3E%3Cpath d='m14.5 9.5 2.5-2.5a3.5 3.5 0 1 1 5 5l-3 3a3.5 3.5 0 0 1-5 0'/%3E%3Cpath d='m8.5 15.5 7-7'/%3E%3C/svg%3E");
+}
+div.st-key-workflow_task_stage div.st-key-task_mode_label [data-testid="stRadio"] > div > label > div:first-child {
+    order:1; flex:0 0 auto;
+}
+div.st-key-workflow_task_stage div.st-key-task_mode_label [data-testid="stRadio"] > div > label > div:last-child {
+    order:3; min-width:0; flex:1 1 auto;
+}
+div.st-key-workflow_task_stage div.st-key-task_mode_label [data-testid="stRadio"] > div > label > div:last-child > div:first-child {
+    color:#173452; font-size:16px; font-weight:740; line-height:1.18;
+}
+div.st-key-workflow_task_stage div.st-key-task_mode_label [data-testid="stRadio"] > div > label:has(input:checked) {
+    border-color:#378cf0; background:#f1f7ff; box-shadow:inset 0 0 0 1px rgba(55,140,240,.08);
+}
+div.st-key-workflow_task_stage div.st-key-task_mode_label [data-testid="stRadio"] > div > label:has(input:checked)::before {
+    background-color:#dceeff;
+}
+div.st-key-workflow_task_stage div.st-key-task_mode_label [data-testid="stCaptionContainer"] {
+    margin-top:4px; color:#74879c; font-size:12.75px; line-height:1.25;
+}
+div.st-key-qiyan_workflow_main_panel:has(div.st-key-workflow_upload_stage) div.st-key-qiyan_workflow_step_header {
+    padding:12px 36px 10px;
+}
+div.st-key-qiyan_workflow_main_panel:has(div.st-key-workflow_upload_stage) .workflow-current-step-intro > span {
+    min-height:21px; margin-bottom:6px;
+}
+div.st-key-qiyan_workflow_main_panel:has(div.st-key-workflow_upload_stage) .workflow-current-step-intro h1 {
+    font-size:27px !important;
+}
+div.st-key-qiyan_workflow_main_panel:has(div.st-key-workflow_upload_stage) .workflow-current-step-intro p {
+    font-size:13.5px;
+}
+div.st-key-qiyan_workflow_main_panel:has(div.st-key-workflow_upload_stage) div.st-key-qiyan_workflow_workspace_content {
+    padding-top:4px; padding-bottom:8px;
+}
+div.st-key-workflow_upload_stage[data-testid="stVerticalBlock"] { gap:10px; }
+div.st-key-workflow_upload_stage .privacy-notice {
+    min-height:32px; margin-bottom:4px; padding:5px 9px; font-size:11.5px;
+}
+div.st-key-workflow_upload_stage [data-testid="stTabs"] [data-baseweb="tab-list"] {
+    min-height:40px;
+}
+.stApp:has(.qiyan-workflow-page-marker) div.st-key-workflow_upload_stage [data-testid="stTabs"] button[role="tab"] {
+    min-height:40px; padding-right:16px; padding-left:16px;
+}
+div.st-key-workflow_upload_stage [data-testid="stTabs"] [data-baseweb="tab-panel"] { padding-top:12px; }
+div.st-key-workflow_upload_stage [data-testid="stHorizontalBlock"]:has(div.st-key-workflow_single_upload_panel),
+div.st-key-workflow_upload_stage [data-testid="stHorizontalBlock"]:has(div.st-key-workflow_multi_upload_panel) {
+    align-items:stretch; gap:24px;
+}
+div.st-key-workflow_upload_stage [data-testid="stHorizontalBlock"]:has(div.st-key-workflow_single_upload_panel) > [data-testid="stColumn"],
+div.st-key-workflow_upload_stage [data-testid="stHorizontalBlock"]:has(div.st-key-workflow_multi_upload_panel) > [data-testid="stColumn"] {
     display:flex;
-    align-items:center;
-    box-sizing:border-box;
-    min-height:58px;
-    margin:0;
-    padding:10px 13px;
-    border:1px solid #d3e2f1;
-    border-radius:12px;
-    background:#ffffff;
-    color:#183653;
+}
+div.st-key-workflow_upload_stage :is(
+    div.st-key-workflow_single_upload_panel,
+    div.st-key-workflow_multi_upload_panel,
+    div.st-key-workflow_single_upload_info,
+    div.st-key-workflow_multi_upload_info
+) {
+    box-sizing:border-box; width:100%; min-height:188px; padding:18px;
+    border:1px solid #dce7f1; border-radius:13px; background:#fbfdff;
+}
+div.st-key-workflow_upload_stage :is(div.st-key-workflow_single_upload_panel,div.st-key-workflow_multi_upload_panel) {
+    border:1.5px dashed #78afe7; background:linear-gradient(135deg,#f7fbff 0%,#edf6ff 100%);
+    box-shadow:inset 0 0 0 1px rgba(120,175,231,.08);
+}
+div.st-key-workflow_upload_stage :is(div.st-key-workflow_single_upload_info,div.st-key-workflow_multi_upload_info) {
+    display:flex; flex-direction:column; border-color:#e1eaf3; background:#fafcff;
+}
+.workflow-upload-lead { display:grid; grid-template-columns:auto minmax(0,1fr); align-items:center; gap:14px; margin-bottom:11px; }
+.workflow-upload-lead-icon {
+    display:flex; align-items:center; justify-content:center; width:52px; height:52px;
+    border:1px solid #afd2f5; border-radius:16px; background:#d8ebff;
+    color:#0875e5; font-size:29px; font-weight:800;
+}
+.workflow-upload-lead-title { color:#123453; font-size:18px; font-weight:780; }
+.workflow-upload-lead-copy { margin-top:3px; color:#496984; font-size:13.5px; }
+.workflow-upload-info-title { margin-bottom:10px; color:#294864; font-size:15px; font-weight:760; }
+.workflow-upload-info-list { display:grid; min-height:0; gap:6px; }
+.workflow-upload-info-list > div {
+    display:grid; grid-template-columns:72px minmax(0,1fr); align-items:start; gap:8px; padding:8px 0;
+    border-bottom:1px solid #edf2f7; color:#71849a; font-size:12px; line-height:1.35;
+}
+.workflow-upload-info-list > div:last-child { padding-bottom:0; border-bottom:0; }
+.workflow-upload-info-list strong { color:#294864; font-size:12.5px; font-weight:650; line-height:1.35; }
+.workflow-upload-info-list .workflow-upload-status {
+    margin:8px 0 0; padding:8px; border-bottom:0; border-radius:8px; background:#f1f7fe;
+}
+.workflow-upload-info-list .workflow-upload-status strong { color:#1269c7; }
+div.st-key-workflow_upload_stage [data-testid="stFileUploaderDropzone"] {
+    width:100%; min-height:57px; padding:8px 12px; border-color:#b7d3ed; border-radius:10px; background:rgba(255,255,255,.42);
 }
 
-.block-container:has(.qiyan-workflow-page-marker) div.st-key-task_mode_label [data-testid="stRadio"] > div > label:has(input:checked) {
-    border-color:#378cf0;
-    background:#f1f7ff;
-    box-shadow:0 0 0 1px rgba(55, 140, 240, 0.08);
+.chart-card-title { margin-bottom:3px; color:#173452; font-size:15px; font-weight:780; }
+.chart-card-copy { margin-bottom:8px; color:#667a92; font-size:12.5px; line-height:1.45; }
+.chart-card-note { margin-top:6px; color:#71849a; font-size:11.5px; line-height:1.4; }
+.stApp:has(.qiyan-workflow-page-marker) [data-testid="stExpander"] {
+    border:1px solid #d8e4ef; border-radius:10px; background:#fff;
+}
+.stApp:has(.qiyan-workflow-page-marker) [data-testid="stExpander"] summary { min-height:36px; padding-top:3px; padding-bottom:3px; }
+.stApp:has(.qiyan-workflow-page-marker) [data-testid="stTabs"] [data-baseweb="tab-list"] { gap:8px; border-bottom:1px solid #dbe6f1; }
+.stApp:has(.qiyan-workflow-page-marker) [data-testid="stTabs"] button[role="tab"] { min-height:38px; padding:7px 12px; font-size:13px; }
+.stApp:has(.qiyan-workflow-page-marker) :is(
+    [data-baseweb="select"] > div,
+    [data-testid="stTextInput"] input,
+    [data-testid="stNumberInput"] input,
+    [data-testid="stTextArea"] textarea
+) {
+    border-color:#cfdeed; border-radius:10px; background:#fff; color:#173452; font-size:13px;
 }
 
-.block-container:has(.qiyan-workflow-page-marker) div.st-key-task_mode_label input[type="radio"] {
-    accent-color:#0b74e8;
+div.st-key-qiyan_workflow_footer {
+    padding:7px 28px 8px; border-top:1px solid #e3ebf4;
+    border-radius:0 0 22px 22px; background:#fbfdff;
+}
+div.st-key-qiyan_workflow_footer [data-testid="stHorizontalBlock"] { align-items:center; }
+div.st-key-qiyan_workflow_footer [data-testid="stColumn"] { display:flex; align-items:center; }
+div.st-key-qiyan_workflow_footer [data-testid="stColumn"]:nth-child(1) { justify-content:flex-start; }
+div.st-key-qiyan_workflow_footer [data-testid="stColumn"]:nth-child(2) { justify-content:center; }
+div.st-key-qiyan_workflow_footer [data-testid="stColumn"]:nth-child(3) { justify-content:flex-end; }
+div.st-key-action_prev { width:185px; }
+div.st-key-action_reset { width:215px; }
+div.st-key-action_next { width:235px; }
+div.st-key-qiyan_workflow_footer div.stButton > button {
+    min-height:40px !important; height:40px !important; border-radius:10px !important;
+    box-shadow:none !important; font-size:14px !important; font-weight:720 !important;
+}
+div.st-key-action_prev div.stButton > button:not(:disabled) {
+    border-color:#bdccdc !important; background:#fff !important; color:#31506f !important;
+}
+div.st-key-action_prev div.stButton > button:disabled {
+    border-color:#dce4ec !important; background:#f3f6f9 !important; color:#9aa8b7 !important;
+}
+div.st-key-action_reset div.stButton > button { border-color:#d6e0ea !important; background:#fff !important; color:#718096 !important; }
+div.st-key-action_next div.stButton > button:not(:disabled) {
+    border-color:#0870e8 !important; background:linear-gradient(180deg,#1681f2 0%,#0768df 100%) !important;
+    color:#fff !important; box-shadow:0 7px 16px rgba(7,104,223,.16) !important;
+}
+div.st-key-action_next div.stButton > button:disabled {
+    border-color:#d5dee8 !important; background:#e9eff5 !important;
+    color:#94a3b5 !important; box-shadow:none !important;
 }
 
-.block-container:has(.qiyan-workflow-page-marker) [data-testid="stTabs"] [data-baseweb="tab-list"] {
-    gap:10px;
-    border-bottom:1px solid #dbe6f1;
-}
-
-.block-container:has(.qiyan-workflow-page-marker) [data-testid="stTabs"] button[role="tab"] {
-    min-height:43px;
-    padding:0 24px;
-    color:#19395e;
-    font-size:14px;
-    font-weight:680;
-}
-
-.block-container:has(.qiyan-workflow-page-marker) [data-testid="stTabs"] button[role="tab"][aria-selected="true"] {
-    color:#0870e8;
-}
-
-.block-container:has(.qiyan-workflow-page-marker) [data-testid="stTabs"] [data-baseweb="tab-highlight"] {
-    background:#0870e8;
-}
-
-.block-container:has(.qiyan-workflow-page-marker) [data-testid="stFileUploaderDropzone"] {
-    min-height:155px;
-    padding:20px 30px;
-    border:1px dashed #8fc1f5;
-    border-radius:11px;
-    background:linear-gradient(135deg, #fbfdff 0%, #f5faff 100%);
-}
-
-.block-container:has(.qiyan-workflow-page-marker) [data-testid="stFileUploaderDropzone"] button {
-    border:1px solid #cbd8e6 !important;
-    border-radius:10px !important;
-    background:#ffffff !important;
-    color:#183553 !important;
-}
-
-.block-container:has(.qiyan-workflow-page-marker) [data-testid="stFileUploaderDropzoneInstructions"] {
-    color:#49627e;
-}
-
-.block-container:has(.qiyan-workflow-page-marker) [data-testid="stExpander"] {
-    border-color:#d5e3f1;
-    border-radius:10px;
-    background:#ffffff;
-}
-
-.block-container:has(.qiyan-workflow-page-marker) [data-testid="stExpander"] summary {
-    min-height:38px;
-    padding-top:5px;
-    padding-bottom:5px;
-}
-
-.block-container:has(.qiyan-workflow-page-marker) div.st-key-btn_confirm_task div.stButton > button {
-    width:auto;
-    min-width:156px;
-    min-height:42px !important;
-    height:42px !important;
-    border-radius:10px !important;
-}
-
-.block-container:has(.qiyan-workflow-page-marker) [data-baseweb="select"] > div,
-.block-container:has(.qiyan-workflow-page-marker) [data-testid="stTextInput"] input,
-.block-container:has(.qiyan-workflow-page-marker) [data-testid="stNumberInput"] input,
-.block-container:has(.qiyan-workflow-page-marker) [data-testid="stTextArea"] textarea {
-    border-color:#cfdeed;
-    border-radius:11px;
-    background:#ffffff;
-    color:#173452;
-    font-size:14px;
-}
-
-.block-container:has(.qiyan-workflow-page-marker) [data-baseweb="select"] > div:focus-within,
-.block-container:has(.qiyan-workflow-page-marker) [data-testid="stTextInput"] input:focus,
-.block-container:has(.qiyan-workflow-page-marker) [data-testid="stNumberInput"] input:focus,
-.block-container:has(.qiyan-workflow-page-marker) [data-testid="stTextArea"] textarea:focus {
-    border-color:#2682e8;
-    box-shadow:0 0 0 1px #2682e8;
-}
-
-.block-container:has(.qiyan-workflow-page-marker) [data-testid="stCheckbox"] input,
-.block-container:has(.qiyan-workflow-page-marker) [data-testid="stSlider"] input {
-    accent-color:#0870e8;
-}
-
-.block-container:has(.qiyan-workflow-page-marker) div[data-testid="stAlert"] {
-    border-width:1px;
-    border-color:#cfe1f3 !important;
-    border-radius:11px !important;
-    background:#f4f9ff;
-}
-
-.block-container:has(.qiyan-workflow-page-marker) div.st-key-qiyan_workflow_footer {
-    box-sizing:border-box;
-    width:100%;
-    margin:4px 0 0;
-    padding:11px 0 12px;
-    border-top:1px solid #dce7f2;
-    border-radius:0 0 25px 25px;
-    background:rgba(252, 254, 255, 0.96);
-}
-
-.block-container:has(.qiyan-workflow-page-marker) div.st-key-qiyan_workflow_footer div[data-testid="stHorizontalBlock"] {
-    align-items:center;
-}
-
-.block-container:has(.qiyan-workflow-page-marker) div.st-key-qiyan_workflow_footer div.stButton > button {
-    min-height:42px !important;
-    height:42px !important;
-    border-radius:10px !important;
-    box-shadow:none !important;
-    font-size:14px !important;
-    font-weight:720 !important;
-}
-
-.block-container:has(.qiyan-workflow-page-marker) div.st-key-action_prev div.stButton > button {
-    border-color:#d8e2ed !important;
-    background:#f5f7fa !important;
-    color:#8797aa !important;
-}
-
-.block-container:has(.qiyan-workflow-page-marker) div.st-key-action_save div.stButton > button {
-    border-color:#438ff0 !important;
-    background:#ffffff !important;
-    color:#0870e8 !important;
-}
-
-.block-container:has(.qiyan-workflow-page-marker) div.st-key-action_next div.stButton > button {
-    border-color:#0870e8 !important;
-    background:linear-gradient(180deg, #1681f2 0%, #0768df 100%) !important;
-    color:#ffffff !important;
-    box-shadow:0 8px 18px rgba(7, 104, 223, 0.16) !important;
-}
-
-.block-container:has(.qiyan-workflow-page-marker) div.st-key-action_next div.stButton > button:hover {
-    border-color:#065fc9 !important;
-    background:linear-gradient(180deg, #1175df 0%, #055dc9 100%) !important;
-}
-
-.block-container:has(.qiyan-workflow-page-marker) div.st-key-action_reset div.stButton > button {
-    border-color:#f19b9b !important;
-    background:#ffffff !important;
-    color:#d84c4c !important;
-}
-
-.block-container:has(.qiyan-workflow-page-marker) div.st-key-qiyan_workflow_footer div.stButton > button:disabled {
-    border-color:#dce5ee !important;
-    background:#f3f5f8 !important;
-    color:#9ba8b7 !important;
-    box-shadow:none !important;
-    opacity:1;
-}
-
-@media (min-width:1101px) and (max-height:950px) {
-    .block-container:has(.qiyan-workflow-page-marker) {
-        padding-top:18px !important;
-        padding-bottom:18px !important;
+@media (min-width:1101px) {
+    .stApp:has(.qiyan-workflow-page-marker) [data-testid="stMainBlockContainer"] {
+        padding:14px 24px 14px 30px !important;
     }
-
-    .block-container:has(.qiyan-workflow-page-marker) div.st-key-qiyan_workflow_shell { gap:10px; }
-    .block-container:has(.qiyan-workflow-page-marker) div.st-key-qiyan_workflow_header { min-height:72px; padding-top:6px; padding-bottom:6px; }
-    .block-container:has(.qiyan-workflow-page-marker) .brand-mark { width:52px; height:52px; }
-    .block-container:has(.qiyan-workflow-page-marker) .brand-mark .mascot-logo { width:60px; height:60px; }
-    .block-container:has(.qiyan-workflow-page-marker) div.st-key-qiyan_workflow_stepper { min-height:58px; padding-top:5px; padding-bottom:5px; }
-    .block-container:has(.qiyan-workflow-page-marker) div.st-key-qiyan_workflow_main_panel { padding-top:12px; gap:10px; }
-    .block-container:has(.qiyan-workflow-page-marker) .workflow-current-step-intro > span { margin-bottom:5px; }
-    .block-container:has(.qiyan-workflow-page-marker) .workflow-current-step-intro h1 { font-size:25px !important; }
-    .block-container:has(.qiyan-workflow-page-marker) .guide-card,
-    .block-container:has(.qiyan-workflow-page-marker) .product-note,
-    .block-container:has(.qiyan-workflow-page-marker) .method-tip,
-    .block-container:has(.qiyan-workflow-page-marker) .compact-info { padding-top:7px; padding-bottom:7px; }
-    .block-container:has(.qiyan-workflow-page-marker) div.st-key-task_mode_label [data-testid="stRadio"] > div > label { min-height:52px; padding-top:8px; padding-bottom:8px; }
-    .block-container:has(.qiyan-workflow-page-marker) [data-testid="stFileUploaderDropzone"] { min-height:145px; }
-    .block-container:has(.qiyan-workflow-page-marker) div.st-key-qiyan_workflow_footer { padding-top:11px; padding-bottom:12px; }
+    div.st-key-qiyan_workflow_shell {
+        display:flex; flex-direction:column; gap:12px; width:100%;
+        min-height:0; height:auto;
+    }
+    div.st-key-qiyan_workflow_shell > :is(
+        [data-testid="stLayoutWrapper"],
+        [data-testid="stElementContainer"],
+        [data-testid="stVerticalBlockBorderWrapper"]
+    ) { min-height:0; height:auto; overflow:visible; }
+    div.st-key-qiyan_workflow_shell > :is(
+        [data-testid="stLayoutWrapper"],
+        [data-testid="stElementContainer"],
+        [data-testid="stVerticalBlockBorderWrapper"]
+    ):has(> div.st-key-qiyan_workflow_header) { flex:0 0 84px; }
+    div.st-key-qiyan_workflow_shell > :is(
+        [data-testid="stLayoutWrapper"],
+        [data-testid="stElementContainer"],
+        [data-testid="stVerticalBlockBorderWrapper"]
+    ):has(> div.st-key-qiyan_workflow_stage_nav) { flex:0 0 64px; }
+    div.st-key-qiyan_workflow_shell > :is(
+        [data-testid="stLayoutWrapper"],
+        [data-testid="stElementContainer"],
+        [data-testid="stVerticalBlockBorderWrapper"]
+    ):has(> div.st-key-qiyan_workflow_main_panel) { flex:1 0 auto; }
+    div.st-key-qiyan_workflow_header { flex:0 0 84px; height:84px; min-height:84px; }
+    div.st-key-qiyan_workflow_header :is(
+        [data-testid="stHorizontalBlock"],
+        [data-testid="stColumn"],
+        [data-testid="stLayoutWrapper"],
+        [data-testid="stVerticalBlock"],
+        [data-testid="stElementContainer"]
+    ) { height:100%; }
+    div.st-key-qiyan_workflow_stage_nav { flex:0 0 64px; height:64px; min-height:64px; }
+    div.st-key-qiyan_workflow_main_panel {
+        flex:1 0 auto; display:flex; flex-direction:column;
+        min-height:0; height:auto; overflow:visible;
+    }
+    div.st-key-qiyan_workflow_main_panel > :is(
+        [data-testid="stLayoutWrapper"],
+        [data-testid="stElementContainer"],
+        [data-testid="stVerticalBlockBorderWrapper"]
+    ) { min-height:0; height:auto; overflow:visible; }
+    div.st-key-qiyan_workflow_main_panel > :is(
+        [data-testid="stLayoutWrapper"],
+        [data-testid="stElementContainer"],
+        [data-testid="stVerticalBlockBorderWrapper"]
+    ):has(> div.st-key-qiyan_workflow_workspace_content) { flex:1 0 auto; }
+    div.st-key-qiyan_workflow_step_header { flex:0 0 auto; min-height:0; height:auto; overflow:visible; }
+    div.st-key-qiyan_workflow_workspace_content {
+        flex:1 0 auto; min-height:0; height:auto; overflow:visible;
+    }
+    div.st-key-qiyan_workflow_shell > :is(
+        [data-testid="stLayoutWrapper"],
+        [data-testid="stElementContainer"],
+        [data-testid="stVerticalBlockBorderWrapper"]
+    ):has(> div.st-key-qiyan_workflow_main_panel:has(div.st-key-workflow_task_stage)) {
+        flex:0 0 auto;
+        height:auto;
+        min-height:0;
+    }
+    div.st-key-qiyan_workflow_main_panel:has(div.st-key-workflow_task_stage) {
+        flex:0 0 auto;
+        height:auto;
+        min-height:0;
+    }
+    div.st-key-qiyan_workflow_main_panel:has(div.st-key-workflow_task_stage) > :is(
+        [data-testid="stLayoutWrapper"],
+        [data-testid="stElementContainer"],
+        [data-testid="stVerticalBlockBorderWrapper"]
+    ):has(> div.st-key-qiyan_workflow_workspace_content) {
+        flex:0 0 auto;
+        height:auto;
+        min-height:0;
+    }
+    div.st-key-qiyan_workflow_main_panel:has(div.st-key-workflow_task_stage) div.st-key-qiyan_workflow_workspace_content {
+        flex:0 0 auto;
+        height:auto;
+        min-height:0;
+    }
+    div.st-key-qiyan_workflow_shell > :is(
+        [data-testid="stLayoutWrapper"],
+        [data-testid="stElementContainer"],
+        [data-testid="stVerticalBlockBorderWrapper"]
+    ):has(> div.st-key-qiyan_workflow_main_panel:has(div.st-key-workflow_upload_stage)) {
+        flex:0 0 auto;
+        height:auto;
+        min-height:0;
+    }
+    div.st-key-qiyan_workflow_main_panel:has(div.st-key-workflow_upload_stage) {
+        flex:0 0 auto;
+        height:auto;
+        min-height:0;
+    }
+    div.st-key-qiyan_workflow_main_panel:has(div.st-key-workflow_upload_stage) > :is(
+        [data-testid="stLayoutWrapper"],
+        [data-testid="stElementContainer"],
+        [data-testid="stVerticalBlockBorderWrapper"]
+    ):has(> div.st-key-qiyan_workflow_workspace_content) {
+        flex:0 0 auto;
+        height:auto;
+        min-height:0;
+    }
+    div.st-key-qiyan_workflow_main_panel:has(div.st-key-workflow_upload_stage) div.st-key-qiyan_workflow_workspace_content {
+        flex:0 0 auto;
+        height:auto;
+        min-height:0;
+    }
+    div.st-key-qiyan_workflow_main_panel:has(div.st-key-workflow_task_stage) div.st-key-qiyan_workflow_step_header {
+        padding-bottom:10px;
+    }
+    div.st-key-qiyan_workflow_main_panel:has(div.st-key-workflow_task_stage) div.st-key-qiyan_workflow_workspace_content {
+        padding-top:10px;
+    }
+    div.st-key-qiyan_workflow_footer { flex:0 0 auto; min-height:56px; height:auto; overflow:visible; }
 }
 
 @media (max-width:1100px) {
-    .block-container:has(.qiyan-workflow-page-marker) div.st-key-qiyan_workflow_header div[data-testid="stHorizontalBlock"] {
-        flex-wrap:wrap;
+    .stApp:has(.qiyan-workflow-page-marker) [data-testid="stMainBlockContainer"] { padding:14px 16px 22px !important; }
+    div.st-key-qiyan_workflow_shell { display:flex; flex-direction:column; gap:12px; height:auto; min-height:0; }
+    div.st-key-qiyan_workflow_shell > :is([data-testid="stLayoutWrapper"],[data-testid="stElementContainer"],[data-testid="stVerticalBlockBorderWrapper"]) {
+        height:auto; overflow:visible;
     }
-
-    .block-container:has(.qiyan-workflow-page-marker) div.st-key-qiyan_workflow_header div[data-testid="stColumn"]:first-child {
-        flex:1 1 330px !important;
-        width:auto !important;
+    div.st-key-qiyan_workflow_header { height:auto; min-height:84px; overflow:visible; }
+    div.st-key-qiyan_workflow_header [data-testid="stHorizontalBlock"] { flex-wrap:wrap; }
+    div.st-key-qiyan_workflow_stage_nav { height:auto; min-height:64px; overflow-x:auto; overflow-y:hidden; }
+    div.st-key-qiyan_workflow_main_panel { display:flex; flex-direction:column; height:auto; min-height:0; overflow:visible; }
+    div.st-key-qiyan_workflow_main_panel > :is([data-testid="stLayoutWrapper"],[data-testid="stElementContainer"],[data-testid="stVerticalBlockBorderWrapper"]) {
+        height:auto; overflow:visible;
     }
-
-    .block-container:has(.qiyan-workflow-page-marker) div.st-key-qiyan_workflow_header div[data-testid="stColumn"]:nth-child(2) {
-        flex:1 1 390px !important;
-        width:auto !important;
-    }
-
-    .block-container:has(.qiyan-workflow-page-marker) div.st-key-qiyan_workflow_header div[data-testid="stColumn"]:nth-child(3) {
-        flex:0 1 150px !important;
-        width:auto !important;
-    }
+    div.st-key-qiyan_workflow_step_header { height:auto; min-height:76px; overflow:visible; }
+    div.st-key-qiyan_workflow_workspace_content { height:auto; min-height:0; overflow:visible; }
+    div.st-key-qiyan_workflow_footer { height:auto; min-height:56px; overflow:visible; }
 }
 
 @media (max-width:760px) {
-    .block-container:has(.qiyan-workflow-page-marker) { padding:14px 16px 26px !important; }
-    .block-container:has(.qiyan-workflow-page-marker) div.st-key-qiyan_workflow_header { padding:14px 16px; }
-    .block-container:has(.qiyan-workflow-page-marker) div.st-key-qiyan_workflow_header div[data-testid="stColumn"] {
-        flex:1 1 100% !important;
-        width:100% !important;
-    }
-    .block-container:has(.qiyan-workflow-page-marker) .status-strip { width:100%; }
-    .block-container:has(.qiyan-workflow-page-marker) div.st-key-qiyan_workflow_stepper { padding-right:16px; padding-left:16px; }
-    .block-container:has(.qiyan-workflow-page-marker) div.st-key-qiyan_workflow_step_track_short { overflow-x:auto; }
-    .block-container:has(.qiyan-workflow-page-marker) div.st-key-qiyan_workflow_step_track_short div[data-testid="stColumn"] {
-        flex:0 0 116px !important;
-        width:116px !important;
-        min-width:116px;
-    }
-    .block-container:has(.qiyan-workflow-page-marker) div.st-key-qiyan_workflow_main_panel { padding:18px 20px 0; }
-    .block-container:has(.qiyan-workflow-page-marker) div.st-key-task_mode_label [data-testid="stRadio"] > div { grid-template-columns:1fr; }
-    .block-container:has(.qiyan-workflow-page-marker) div.st-key-qiyan_workflow_footer {
-        width:100%;
-        margin-right:0;
-        margin-left:0;
-        padding-right:20px;
-        padding-left:20px;
-    }
-    .block-container:has(.qiyan-workflow-page-marker) div.st-key-qiyan_workflow_footer div[data-testid="stHorizontalBlock"] { flex-wrap:wrap; }
-    .block-container:has(.qiyan-workflow-page-marker) div.st-key-qiyan_workflow_footer div[data-testid="stColumn"] {
-        flex:1 1 calc(50% - 8px) !important;
-        width:auto !important;
-    }
-}
-
-@media (max-width:480px) {
-    .block-container:has(.qiyan-workflow-page-marker) .status-compact { padding:7px 5px; }
-    .block-container:has(.qiyan-workflow-page-marker) .status-compact strong { font-size:12px; }
-    .block-container:has(.qiyan-workflow-page-marker) div.st-key-qiyan_workflow_main_panel { padding-right:16px; padding-left:16px; border-radius:20px; }
-    .block-container:has(.qiyan-workflow-page-marker) .workflow-current-step-intro h1 { font-size:23px !important; }
-    .block-container:has(.qiyan-workflow-page-marker) div.st-key-qiyan_workflow_footer {
-        width:100%;
-        margin-right:0;
-        margin-left:0;
-        border-radius:0 0 20px 20px;
-    }
-    .block-container:has(.qiyan-workflow-page-marker) div.st-key-qiyan_workflow_footer div[data-testid="stColumn"] { flex-basis:100% !important; }
+    div.st-key-qiyan_workflow_step_header,
+    div.st-key-qiyan_workflow_workspace_content { padding-right:20px; padding-left:20px; }
+    div.st-key-workflow_task_stage div.st-key-task_mode_label [data-testid="stRadio"] > div { grid-template-columns:1fr; }
+    div.st-key-qiyan_workflow_footer [data-testid="stHorizontalBlock"] { flex-wrap:wrap; }
+    div.st-key-qiyan_workflow_footer [data-testid="stColumn"] { flex:1 1 calc(50% - 8px) !important; width:auto !important; }
 }
