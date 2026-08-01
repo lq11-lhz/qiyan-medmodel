@@ -8,8 +8,8 @@ from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any
 
-from database.db import database_url
 from services import storage_service
+from services.runtime_config import resolved_database_path
 
 
 JOB_STATUSES = {"created", "uploaded", "queued", "running", "success", "failed", "cancelled"}
@@ -26,10 +26,7 @@ def dt_text(value: datetime | None = None) -> str:
 
 
 def db_path() -> Path:
-    url = database_url()
-    if url.startswith("sqlite:///"):
-        return Path(url.replace("sqlite:///", "", 1))
-    return Path("data/qiyan_medmodel.db")
+    return resolved_database_path()
 
 
 def connect() -> sqlite3.Connection:

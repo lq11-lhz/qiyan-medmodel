@@ -39,6 +39,7 @@ cp .env.example .env
 
 ```bash
 APP_ENV=development
+QIYAN_PYTHON_BIN=/mnt/diskB/lqq/miniforge3/envs/qiyan-medmodel/bin/python
 STORAGE_BACKEND=local
 LOCAL_STORAGE_ROOT=outputs/storage
 DATABASE_URL=sqlite:///outputs/storage/qiyan_medmodel.db

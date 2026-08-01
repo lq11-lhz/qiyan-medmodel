@@ -1,16 +1,11 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
-cd "$(dirname "$0")/.."
+SCRIPT_DIR="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)"
+# shellcheck source=runtime_env.sh
+source "$SCRIPT_DIR/runtime_env.sh"
+load_qiyan_runtime
+print_qiyan_runtime_config "worker-once"
 
-export APP_ENV="${APP_ENV:-development}"
-export STORAGE_BACKEND="${STORAGE_BACKEND:-local}"
-export LOCAL_STORAGE_ROOT="${LOCAL_STORAGE_ROOT:-outputs/storage}"
-export DATABASE_URL="${DATABASE_URL:-sqlite:///outputs/storage/qiyan_medmodel.db}"
-export WORKER_STALE_RUNNING_MINUTES="${WORKER_STALE_RUNNING_MINUTES:-30}"
-
-mkdir -p "$LOCAL_STORAGE_ROOT"
-
-python -m school_worker.worker \
-  --once \
-  --stale-minutes "$WORKER_STALE_RUNNING_MINUTES"
+"$QIYAN_PYTHON_BIN" -m school_worker.worker \
+  --once

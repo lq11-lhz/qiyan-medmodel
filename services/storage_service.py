@@ -3,12 +3,13 @@ from __future__ import annotations
 import shutil
 import uuid
 from dataclasses import dataclass
-import os
 from pathlib import Path
 from urllib.parse import quote
 
+from services.runtime_config import resolved_storage_root
 
-STORAGE_ROOT = Path(os.getenv("LOCAL_STORAGE_ROOT", "outputs/storage"))
+
+STORAGE_ROOT = resolved_storage_root()
 
 
 @dataclass(frozen=True)

@@ -1,40 +1,14 @@
 from __future__ import annotations
 
-import os
 from pathlib import Path
 
 from sqlalchemy import create_engine
 from sqlalchemy.orm import sessionmaker
-
-
-DEFAULT_DATABASE_URL = "sqlite:///data/qiyan_medmodel.db"
-
-
-def load_env_file(path: str | Path = ".env") -> None:
-    env_path = Path(path)
-    if not env_path.exists():
-        return
-    for raw_line in env_path.read_text(encoding="utf-8").splitlines():
-        line = raw_line.strip()
-        if not line or line.startswith("#") or "=" not in line:
-            continue
-        key, value = line.split("=", 1)
-        key = key.strip()
-        value = value.strip().strip('"').strip("'")
-        if key and key not in os.environ:
-            os.environ[key] = value
-
-
-load_env_file()
+from services.runtime_config import load_env_file, normalized_database_url
 
 
 def database_url() -> str:
-    legacy_path = os.getenv("APP_DB_PATH")
-    if os.getenv("DATABASE_URL"):
-        return os.environ["DATABASE_URL"]
-    if legacy_path:
-        return f"sqlite:///{legacy_path}"
-    return DEFAULT_DATABASE_URL
+    return normalized_database_url()
 
 
 def _ensure_sqlite_parent(url: str) -> None:
