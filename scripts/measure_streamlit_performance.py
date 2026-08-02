@@ -190,6 +190,8 @@ def main() -> int:
             measure("open_guide", lambda: at.button(key="dashboard_onboarding_guide").click().run())
             measure("open_history", lambda: at.button(key="sidebar_nav_tasks").click().run())
             measure("return_home", lambda: at.button(key="sidebar_nav_workbench").click().run())
+            measure("open_models", lambda: at.button(key="sidebar_nav_models").click().run())
+            measure("models_return_home", lambda: at.button(key="sidebar_nav_workbench").click().run())
 
             if at.exception:
                 raise RuntimeError(f"iteration {iteration}: {at.exception[0].message}")
