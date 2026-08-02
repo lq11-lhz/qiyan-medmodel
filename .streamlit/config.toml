@@ -6,3 +6,4 @@ textColor = "#0F172A"
 
 [server]
 fileWatcherType = "none"
+enableStaticServing = true

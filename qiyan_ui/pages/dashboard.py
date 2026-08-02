@@ -5,7 +5,7 @@ import streamlit as st
 from qiyan_ui.assets import image_data_uri
 from qiyan_ui.config import (
     DASHBOARD_BRAND_LOCKUP_PATH,
-    DASHBOARD_HERO_PATH,
+    DASHBOARD_HERO_STATIC_URL,
     DASHBOARD_ONBOARDING_PATH,
 )
 
@@ -71,11 +71,8 @@ def render_dashboard_hero_native(
         copy_col, visual_col = st.columns([0.95, 1.05], gap="large")
         with copy_col:
             st.markdown(
-                f'<div class="qiyan-hero-brand">{qiyan_brand_html(image_data_uri_func)}</div>',
-                unsafe_allow_html=True,
-            )
-            st.markdown(
-                """
+                f"""
+<div class="qiyan-hero-brand">{qiyan_brand_html(image_data_uri_func)}</div>
 <div class="qiyan-hero-pill">数据建模与验证中心</div>
 <h1 class="qiyan-hero-title">医学数据智能建模与验证平台</h1>
 <div class="qiyan-hero-subtitle">数据质控 · 多模型比较 · 外部验证</div>
@@ -115,8 +112,20 @@ def render_dashboard_hero_native(
                         on_click=start_new_modeling_callback,
                     )
         with visual_col:
-            if DASHBOARD_HERO_PATH.exists():
-                st.image(str(DASHBOARD_HERO_PATH), use_container_width=True)
+            st.markdown(
+                f"""
+<div class="qiyan-hero-visual">
+  <img class="qiyan-hero-image"
+       src="{DASHBOARD_HERO_STATIC_URL}"
+       alt="启研智模工作台"
+       width="654"
+       height="585"
+       fetchpriority="high"
+       decoding="async" />
+</div>
+                """,
+                unsafe_allow_html=True,
+            )
 
 
 def render_onboarding_navigation_button(navigate_to_func):

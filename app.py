@@ -6,6 +6,7 @@ import inspect
 import importlib
 import logging
 import uuid
+import contextlib
 from io import BytesIO
 from pathlib import Path
 
@@ -122,7 +123,7 @@ from qiyan_ui.config import (
     MASCOT_PATH,
     MASCOT_LOGO_PATH,
     LOGIN_BG_PATH,
-    DASHBOARD_HERO_PATH,
+    DASHBOARD_HERO_STATIC_URL,
     DASHBOARD_ONBOARDING_PATH,
     DASHBOARD_BRAND_LOCKUP_PATH,
     GUIDE_ASSET_DIR,
@@ -1009,12 +1010,13 @@ def render_sidebar_item(item_id, label, icon_name, active_id):
     )
 
 
-def render_sidebar(user, active_id):
+def render_sidebar(user, active_id, *, include_logout=True, use_sidebar_context=True):
     role_label = "管理员" if user.get("role") == "admin" else "普通用户"
     username = html.escape(str(user.get("username") or user.get("account_id") or "用户"))
     avatar_uri = image_data_uri(str(MASCOT_PATH))
     avatar_html = f'<img class="qiyan-sidebar-avatar" src="{avatar_uri}" alt="QiYan mascot" />' if avatar_uri else ""
-    with st.sidebar:
+    sidebar_context = st.sidebar if use_sidebar_context else contextlib.nullcontext()
+    with sidebar_context:
         st.markdown(
             f"""
 <style>
@@ -1054,23 +1056,50 @@ div[class*="st-key-sidebar_nav_"] div.stButton > button {{
                 on_click=navigate_to,
                 args=(SIDEBAR_VIEW_TO_CURRENT[item_id],),
             )
-        st.button(
-            "退出登录",
-            key="logout_btn",
-            use_container_width=True,
-            on_click=logout_callback,
-        )
+        if include_logout:
+            render_logout_control()
 
 
-def render_platform_navigation():
-    _workflow_debug("PLATFORM_NAV_START")
+def render_logout_control():
+    st.button(
+        "退出登录",
+        key="logout_btn",
+        use_container_width=True,
+        on_click=logout_callback,
+    )
+
+
+def render_platform_sidebar(*, include_logout=True, use_sidebar_context=True):
     user = current_user()
     current_view = st.session_state.get("current_view", "dashboard")
     active_id = CURRENT_VIEW_TO_SIDEBAR.get(current_view, "workbench")
     st.session_state["platform_view"] = SIDEBAR_VIEW_LABELS.get(active_id, "建模工作台")
     _workflow_debug("BEFORE_RENDER_SIDEBAR", route=current_view, active_id=active_id)
-    _perf_call("render_sidebar", render_sidebar, user, active_id)
+    _perf_call(
+        "render_sidebar",
+        render_sidebar,
+        user,
+        active_id,
+        include_logout=include_logout,
+        use_sidebar_context=use_sidebar_context,
+    )
     _workflow_debug("AFTER_RENDER_SIDEBAR", route=current_view, active_id=active_id)
+    return current_view
+
+
+def render_platform_content(current_view=None):
+    current_view = current_view or st.session_state.get("current_view", "dashboard")
+    _workflow_debug("PLATFORM_CONTENT_START", route=current_view)
+    return _render_platform_content_routes(current_view)
+
+
+def render_platform_navigation():
+    _workflow_debug("PLATFORM_NAV_START")
+    current_view = render_platform_sidebar()
+    return render_platform_content(current_view)
+
+
+def _render_platform_content_routes(current_view):
     if current_view == "history":
         render_task_history()
         _workflow_debug("PLATFORM_NAV_END", route=current_view, handled=True)
@@ -1097,6 +1126,14 @@ def render_platform_navigation():
 
 def inject_css():
     inject_qiyan_styles()
+
+
+def preload_global_static_assets():
+    st.markdown(
+        f'<link rel="preload" as="image" href="{DASHBOARD_HERO_STATIC_URL}" '
+        'type="image/png" fetchpriority="high">',
+        unsafe_allow_html=True,
+    )
 
 
 def init_session_state():
@@ -9112,24 +9149,13 @@ def render_current_step_page(step_id):
     )
 
 
-def _main_impl():
-    _workflow_debug("MAIN_START")
-    _perf_call("runtime_config", get_runtime_config)
-    _perf_call("database.initialize", platform.initialize_database)
-    _perf_call("jobs_database.initialize", job_service.init_jobs_db)
-    _perf_call("css.total", inject_css)
-    require_app_password()
-    init_session_state()
-    if "chinese_font_checked" not in st.session_state:
-        st.session_state["chinese_font_name"] = configure_matplotlib_chinese_font()
-        st.session_state["chinese_font_checked"] = True
-    _perf_call("login.check", require_user_login)
-    _workflow_debug("BEFORE_PLATFORM_NAVIGATION")
-    if _perf_call("sidebar.render", render_platform_navigation):
-        _workflow_debug("AFTER_PLATFORM_NAVIGATION", navigation_handled=True)
+def _render_interactive_content_impl():
+    _workflow_debug("BEFORE_PLATFORM_CONTENT")
+    if _perf_call("platform.content", render_platform_content):
+        _workflow_debug("AFTER_PLATFORM_CONTENT", navigation_handled=True)
         _workflow_debug("MAIN_RETURN", route=st.session_state.get("current_view"))
         return
-    _workflow_debug("AFTER_PLATFORM_NAVIGATION", navigation_handled=False)
+    _workflow_debug("AFTER_PLATFORM_CONTENT", navigation_handled=False)
     init_wizard_state()
     if st.session_state.get("current_view") == "modeling":
         st.session_state["page_mode"] = "workflow"
@@ -9145,6 +9171,56 @@ def _main_impl():
     _perf_call("workflow.total", render_workflow_page)
     _workflow_debug("AFTER_WORKFLOW")
     _workflow_debug("MAIN_END")
+
+
+@st.fragment
+def render_interactive_content():
+    run_id = st.session_state.pop("_perf_next_run_id", None) or uuid.uuid4().hex[:12]
+    run_token = perf_service.set_run_id(run_id)
+    started_at = time.perf_counter()
+    try:
+        return _render_interactive_content_impl()
+    finally:
+        _perf_debug("INTERACTIVE_TOTAL", started_at, run_id=run_id)
+        perf_service.reset_run_id(run_token)
+
+
+@st.fragment
+def render_navigation_fragment(main_surface):
+    run_id = uuid.uuid4().hex[:12]
+    run_token = perf_service.set_run_id(run_id)
+    started_at = time.perf_counter()
+    try:
+        _perf_call(
+            "sidebar.render",
+            render_platform_sidebar,
+            include_logout=False,
+            use_sidebar_context=False,
+        )
+        with main_surface:
+            render_interactive_content()
+    finally:
+        _perf_debug("NAVIGATION_TOTAL", started_at, run_id=run_id)
+        perf_service.reset_run_id(run_token)
+
+
+def _main_impl():
+    _workflow_debug("MAIN_START")
+    _perf_call("runtime_config", get_runtime_config)
+    _perf_call("css.total", inject_css)
+    _perf_call("static.preload", preload_global_static_assets)
+    _perf_call("database.initialize", platform.initialize_database)
+    _perf_call("jobs_database.initialize", job_service.init_jobs_db)
+    init_session_state()
+    if "chinese_font_checked" not in st.session_state:
+        st.session_state["chinese_font_name"] = configure_matplotlib_chinese_font()
+        st.session_state["chinese_font_checked"] = True
+    require_app_password()
+    _perf_call("login.check", require_user_login)
+    main_surface = st.container()
+    with st.sidebar:
+        render_navigation_fragment(main_surface)
+        render_logout_control()
 
 
 def main():
