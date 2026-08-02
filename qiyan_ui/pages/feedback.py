@@ -16,7 +16,7 @@ def render_feedback_page_ui(
     current_task_id_func,
     submit_feedback_func,
     record_feature_use_func,
-    log_exception_func,
+    safe_error_message_func,
     log_warning_func,
 ):
     _inject_feedback_styles()
@@ -110,8 +110,9 @@ def render_feedback_page_ui(
                     current_task_id_func() if linked else None,
                 )
             except Exception:
-                log_exception_func("Failed to submit feedback.")
-                status_placeholder.error("反馈提交失败，请稍后重试。")
+                status_placeholder.error(
+                    safe_error_message_func("feedback_submission")
+                )
                 return
 
             try:

@@ -114,8 +114,8 @@ from src.standard_modeling import (
 from src.visualization import plot_confusion_matrix, plot_feature_importance, plot_model_comparison, plot_probability_distribution, plot_topk_trend
 from src.chart_style import BASELINE_COLOR, color_for_metric, color_for_model, color_for_trace, configure_matplotlib_chinese_font
 from src import platform_services as platform
-from services import model_service
-from services import job_service, quick_job_service, storage_service
+from services import auth_service, model_service
+from services import error_service, job_service, quick_job_service, storage_service
 from services import perf_service
 from services.error_service import public_job_error_message
 from cloud_app import jobs as cloud_jobs
@@ -455,6 +455,38 @@ def clear_authenticated_session():
     st.session_state["page_mode"] = "home"
 
 
+def safe_app_error_message(*, scenario, stage, task_id=None, user_id=None):
+    """Return a public error while logging the active exception server-side."""
+    error_id = error_service.new_error_id()
+    resolved_user_id = user_id
+    if resolved_user_id is None:
+        user = st.session_state.get("authenticated_user") or st.session_state.get("user") or {}
+        resolved_user_id = user.get("id")
+    resolved_task_id = task_id if task_id is not None else st.session_state.get("active_platform_task_id")
+    error_service.log_app_exception(
+        logger,
+        error_id=error_id,
+        task_id=resolved_task_id,
+        user_id=resolved_user_id,
+        stage=stage,
+    )
+    return error_service.safe_error_message(scenario=scenario, error_id=error_id)
+
+
+def public_auth_exception_message(exc, *, stage):
+    """Preserve only explicit authentication outcomes; sanitize system failures."""
+    if isinstance(exc, auth_service.AuthBusinessError):
+        return exc.public_message
+    return safe_app_error_message(scenario="user_operation", stage=stage)
+
+
+def record_sync_stage_failure(*, stage, event_type):
+    """Record a safe stage failure without changing the task status or progress."""
+    safe_message = safe_app_error_message(scenario="sync_task", stage=stage)
+    task_stage(event_type, safe_message, None)
+    return safe_message
+
+
 def password_login_callback():
     _perf_event("authentication", "auth_login_form")
     st.session_state.pop("auth_login_error", None)
@@ -465,7 +497,9 @@ def password_login_callback():
         )
         set_authenticated_session(logged_in)
     except Exception as exc:
-        st.session_state["auth_login_error"] = str(exc)
+        st.session_state["auth_login_error"] = public_auth_exception_message(
+            exc, stage="password_login"
+        )
 
 
 def phone_login_callback():
@@ -478,7 +512,9 @@ def phone_login_callback():
         )
         set_authenticated_session(logged_in)
     except Exception as exc:
-        st.session_state["auth_login_error"] = str(exc)
+        st.session_state["auth_login_error"] = public_auth_exception_message(
+            exc, stage="phone_login"
+        )
 
 
 def register_verify_callback(target_type):
@@ -492,7 +528,9 @@ def register_verify_callback(target_type):
         )
         st.session_state["registration_pending_user"] = created_user
     except Exception as exc:
-        st.session_state["registration_error"] = str(exc)
+        st.session_state["registration_error"] = public_auth_exception_message(
+            exc, stage="registration_verification"
+        )
 
 
 def register_complete_callback():
@@ -509,7 +547,9 @@ def register_complete_callback():
         st.session_state.pop("registration_pending_user", None)
         set_authenticated_session(completed)
     except Exception as exc:
-        st.session_state["registration_error"] = str(exc)
+        st.session_state["registration_error"] = public_auth_exception_message(
+            exc, stage="registration_completion"
+        )
 
 
 def logout_callback():
@@ -596,7 +636,11 @@ def require_user_login():
                                     else:
                                         st.success("短信验证码已发送，请检查手机。")
                                 except Exception as exc:
-                                    st.error(str(exc))
+                                    st.error(
+                                        public_auth_exception_message(
+                                            exc, stage="phone_code_send"
+                                        )
+                                    )
                         with code_col:
                             code = st.text_input("验证码", key="phone_login_code", placeholder="输入短信验证码")
                         st.button(
@@ -637,7 +681,11 @@ def require_user_login():
                                         else:
                                             st.success("验证码已发送至邮箱，请注意查收。")
                                     except Exception as exc:
-                                        st.error(str(exc))
+                                        st.error(
+                                            public_auth_exception_message(
+                                                exc, stage="email_code_send"
+                                            )
+                                        )
                             code = st.text_input("邮箱验证码", key=f"register_{target_type}_code", placeholder="输入收到的验证码")
                         else:
                             target_value = st.text_input(target_label, key=f"register_{target_type}_target", placeholder=target_placeholder)
@@ -650,7 +698,12 @@ def require_user_login():
                                     else:
                                         st.success("验证码已发送至邮箱，请注意查收。" if target_type == "email" else "短信验证码已发送，请注意查收。")
                                 except Exception as exc:
-                                    st.error(str(exc))
+                                    st.error(
+                                        public_auth_exception_message(
+                                            exc,
+                                            stage="phone_registration_code_send",
+                                        )
+                                    )
                             code = st.text_input("邮箱验证码" if target_type == "email" else "验证码", key=f"register_{target_type}_code", placeholder="输入收到的验证码")
                         st.button(
                             "验证并创建账号",
@@ -806,12 +859,19 @@ def render_new_user_guide():
 
 def render_task_history():
     user_id = current_user().get("id")
-    return render_task_history_page(
-        current_user_func=current_user,
-        list_tasks_func=platform.list_tasks,
-        list_task_events_func=lambda task_id: platform.list_task_events_for_user(task_id, user_id),
-        render_dataframe_func=render_dataframe,
-    )
+    try:
+        return render_task_history_page(
+            current_user_func=current_user,
+            list_tasks_func=platform.list_tasks,
+            list_task_events_func=lambda task_id: platform.list_task_events_for_user(task_id, user_id),
+            render_dataframe_func=render_dataframe,
+        )
+    except Exception:
+        st.error(
+            safe_app_error_message(
+                scenario="user_operation", stage="task_history", user_id=user_id
+            )
+        )
 
 
 def render_active_task_status():
@@ -839,10 +899,19 @@ def render_active_task_status():
             current_user()["id"],
         )
         if events:
-            latest = events[-1]
+            safe_events = [
+                {
+                    **event,
+                    "message": error_service.public_task_event_message(
+                        event.get("event_type"), event.get("message")
+                    ),
+                }
+                for event in events
+            ]
+            latest = safe_events[-1]
             st.caption(f"当前阶段：{latest['event_type']} | {latest.get('message') or ''}")
             with st.expander("查看阶段耗时", expanded=False):
-                event_df = pd.DataFrame(events)
+                event_df = pd.DataFrame(safe_events)
                 timestamps = pd.to_datetime(event_df["created_at"], errors="coerce")
                 event_df["阶段耗时（秒）"] = timestamps.diff().dt.total_seconds().fillna(0).round(2)
                 render_dataframe(event_df[["event_type", "message", "progress", "created_at", "阶段耗时（秒）"]],
@@ -894,7 +963,9 @@ def render_feedback_page():
         current_task_id_func=current_task_id,
         submit_feedback_func=platform.submit_feedback,
         record_feature_use_func=record_feature_use,
-        log_exception_func=logger.exception,
+        safe_error_message_func=lambda stage: safe_app_error_message(
+            scenario="user_operation", stage=stage
+        ),
         log_warning_func=logger.warning,
     )
 
@@ -966,13 +1037,20 @@ def open_saved_model_external_validation(model_id):
 
 
 def render_model_library_page():
-    return render_model_library_page_ui(
-        current_user_func=current_user,
-        list_models_func=model_service.list_models,
-        deactivate_model_func=model_service.deactivate_model,
-        render_dataframe_func=render_dataframe,
-        open_external_validation_func=open_saved_model_external_validation,
-    )
+    try:
+        return render_model_library_page_ui(
+            current_user_func=current_user,
+            list_models_func=model_service.list_models,
+            deactivate_model_func=model_service.deactivate_model,
+            render_dataframe_func=render_dataframe,
+            open_external_validation_func=open_saved_model_external_validation,
+        )
+    except Exception:
+        st.error(
+            safe_app_error_message(
+                scenario="user_operation", stage="model_library"
+            )
+        )
 
 
 
@@ -5095,9 +5173,12 @@ def render_upload_page():
                     record_feature_use("数据上传", "读取文件", "数据上传", {"filename": uploaded_file.name, "sheet": selected_sheet})
                     encoding_note = f"，编码 {df.attrs.get('source_encoding')}" if df.attrs.get("source_encoding") else ""
                     st.success(f"已读取 {uploaded_file.name}" + (f" / {selected_sheet}" if selected_sheet else "") + encoding_note)
-            except Exception as exc:
-                st.error(f"读取文件失败: {exc}")
-                st.exception(exc)
+            except Exception:
+                st.error(
+                    safe_app_error_message(
+                        scenario="user_operation", stage="single_file_upload"
+                    )
+                )
 
     with tabs[1]:
         multi_upload_col, multi_info_col = st.columns([5, 3], gap="large")
@@ -5205,9 +5286,12 @@ def render_upload_page():
                             ensure_platform_task()
                             task_stage("文件读取完成", f"已按键合并 {len(uploaded_files)} 个文件。", 10)
                             st.success("横向合并完成。")
-            except Exception as exc:
-                st.error(f"多文件处理失败: {exc}")
-                st.exception(exc)
+            except Exception:
+                st.error(
+                    safe_app_error_message(
+                        scenario="user_operation", stage="multi_file_upload"
+                    )
+                )
 
     if st.session_state["raw_df"] is not None:
         render_summary_cards(st.session_state["raw_df"])
@@ -5287,9 +5371,12 @@ def render_omics_upload_page():
             mark_step_completed("omics_upload")
             st.success(f"已读取 {uploaded_file.name}")
             request_scroll_to_top()
-        except Exception as exc:
-            st.error(f"读取组学文件失败: {exc}")
-            st.exception(exc)
+        except Exception:
+            st.error(
+                safe_app_error_message(
+                    scenario="user_operation", stage="omics_file_upload"
+                )
+            )
     if st.session_state.get("raw_df") is not None:
         render_summary_cards(st.session_state["raw_df"])
         preview_dataframe(st.session_state["raw_df"], "组学数据预览", "omics_upload_preview")
@@ -5478,9 +5565,12 @@ def render_omics_preprocess_page():
             }
             mark_step_completed("omics_preprocess")
             st.success("组学标准化处理完成。")
-        except Exception as exc:
-            st.error(f"组学预处理失败: {exc}")
-            st.exception(exc)
+        except Exception:
+            st.error(
+                safe_app_error_message(
+                    scenario="user_operation", stage="omics_preprocessing"
+                )
+            )
     processed = st.session_state.get("omics_processed_df")
     if processed is not None:
         render_summary_cards(processed)
@@ -5535,9 +5625,12 @@ def render_omics_prefilter_page():
             st.session_state["feature_columns"] = selected
             mark_step_completed("omics_prefilter")
             st.success(f"预筛选完成，保留 {len(selected)} 个候选特征。")
-        except Exception as exc:
-            st.error(f"特征预筛选失败: {exc}")
-            st.exception(exc)
+        except Exception:
+            st.error(
+                safe_app_error_message(
+                    scenario="user_operation", stage="omics_prefilter"
+                )
+            )
     if st.session_state.get("omics_prefilter_df") is not None:
         render_dataframe(round_numeric_df(st.session_state["omics_prefilter_df"].head(100), 4), key="omics_prefilter_table", height=320, hide_index=True)
 
@@ -5763,9 +5856,12 @@ def render_omics_lasso_page():
             if len(selected_features) > 50:
                 st.info("当前候选标志物数量较多，建议进一步压缩特征或使用外部验证确认稳定性。")
             st.success(f"筛选完成，进入候选模型训练的标志物数：{len(selected_features)}。当前阳性类别：{positive_class}")
-        except Exception as exc:
-            st.error(f"LASSO / Elastic Net 筛选失败: {exc}")
-            st.exception(exc)
+        except Exception:
+            st.error(
+                safe_app_error_message(
+                    scenario="user_operation", stage="omics_sparse_selection"
+                )
+            )
     if st.session_state.get("omics_biomarker_table") is not None:
         summary = st.session_state.get("omics_lasso_summary") or {}
         st.markdown(
@@ -6121,9 +6217,12 @@ def render_clinical_metabolomics_preprocess_page():
             st.session_state["cm_missing_rate"] = missing_rate
             mark_step_completed("cm_preprocess")
             st.success("预处理完成。")
-        except Exception as exc:
-            st.error(f"预处理失败: {exc}")
-            st.exception(exc)
+        except Exception:
+            st.error(
+                safe_app_error_message(
+                    scenario="user_operation", stage="clinical_omics_preprocessing"
+                )
+            )
     model_df = st.session_state.get("cm_model_df")
     if model_df is not None:
         y = model_df["__cm_target_binary__"]
@@ -6233,9 +6332,12 @@ def render_clinical_metabolomics_feature_screening_page():
             st.session_state["cm_screening_df"] = screen_df
             mark_step_completed("cm_screening")
             st.success(f"筛选完成，候选组学特征池 {len(pool)} 个。")
-        except Exception as exc:
-            st.error(f"特征筛选失败: {exc}")
-            st.exception(exc)
+        except Exception:
+            st.error(
+                safe_app_error_message(
+                    scenario="user_operation", stage="clinical_omics_feature_screening"
+                )
+            )
     screen_df = st.session_state.get("cm_screening_df")
     if screen_df is not None:
         c4, c5, c6, c7 = st.columns(4)
@@ -6581,9 +6683,13 @@ def render_clinical_metabolomics_external_page():
         render_dataframe(round_numeric_df(pd.DataFrame(list(metrics_ext.items()), columns=["指标", "值"]), 4), key="cm_external_metrics", height=260, hide_index=True)
         if cm_ext is not None:
             render_plotly_chart_card(plot_confusion_matrix(cm_ext), "外部验证集混淆矩阵", "混淆矩阵展示外部验证集中不同真实类别被模型预测为各类别的数量。", "chart_cm_external_confusion", narrow=True, height=420)
-    except Exception as exc:
-        st.error(f"外部验证失败: {exc}")
-        st.exception(exc)
+    except Exception:
+        st.error(
+            record_sync_stage_failure(
+                stage="clinical_omics_external_validation",
+                event_type="外部验证失败",
+            )
+        )
 
 
 def render_qc_page():
@@ -6649,9 +6755,12 @@ def render_qc_page():
                         st.session_state["transpose_config"] = None
                         st.session_state["pre_transpose_df"] = None
                         refresh_dataframe_metadata(original, "原始数据 raw_df")
-            except Exception as exc:
-                st.error(f"转置失败: {exc}")
-                st.exception(exc)
+            except Exception:
+                st.error(
+                    safe_app_error_message(
+                        scenario="user_operation", stage="data_transpose"
+                    )
+                )
     working_df = st.session_state.get("working_df") if st.session_state.get("working_df") is not None else working_df
     working_df = normalize_column_names(working_df)
     working_df = coerce_numeric_columns(working_df)
@@ -6910,9 +7019,12 @@ def render_missing_page():
             ensure_platform_task()
             task_stage("数据预处理完成", f"缺失值处理完成，剩余缺失值 {summary.get('remaining_missing', 0)}。", 25)
             record_feature_use("数据预处理", "应用缺失值处理", "缺失值处理")
-        except Exception as exc:
-            st.error(f"缺失值处理失败: {exc}")
-            st.exception(exc)
+        except Exception:
+            st.error(
+                safe_app_error_message(
+                    scenario="user_operation", stage="missing_value_processing"
+                )
+            )
 
     clean_df = st.session_state.get("clean_df")
     if clean_df is not None:
@@ -8279,16 +8391,19 @@ def render_feature_selection_page():
                 status_box.success("RFE + 前向选择运行完成")
                 detail_box.caption(f"总耗时：{format_elapsed_seconds(elapsed)} ｜ 最终推荐特征数：{len(final_features)} ｜ {reason}")
                 st.success("RFE + 前向选择完成，已训练最终模型并更新测试集评估。")
-        except Exception as exc:
+        except Exception:
             err = progress_state.get("last_error") or {}
             where = ""
             if err:
                 where = f"{err.get('stage')}，第 {err.get('step_idx')}/{err.get('total_steps')} 步"
                 if err.get("fold_idx"):
                     where += f"，第 {err.get('fold_idx')}/{err.get('fold_total')} 折"
-            st.error(f"特征筛选失败{f'（{where}）' if where else ''}: {exc}")
-            with st.expander("查看技术错误信息", expanded=False):
-                st.exception(exc)
+            safe_message = safe_app_error_message(
+                scenario="user_operation", stage="advanced_feature_selection"
+            )
+            if where:
+                st.caption(f"失败阶段：{where}")
+            st.error(safe_message)
 
     fs = st.session_state.get("feature_selection_result") or {}
     if fs.get("rfe") is not None:
@@ -8782,9 +8897,12 @@ def render_external_page():
         render_dataframe(safe_display_df(st.session_state["external_predictions_df"]), key="external_predictions", height=320)
         csv_data = st.session_state["external_predictions_df"].to_csv(index=False).encode("utf-8-sig")
         st.download_button("下载外部测试集预测 CSV", data=csv_data, file_name=f"{EXPORT_PREFIX}_external_predictions.csv", mime="text/csv")
-    except Exception as exc:
-        st.error(f"外部验证失败: {exc}")
-        st.exception(exc)
+    except Exception:
+        st.error(
+            record_sync_stage_failure(
+                stage="external_validation", event_type="外部验证失败"
+            )
+        )
 
 
 def render_export_page():
@@ -9050,10 +9168,13 @@ def render_export_page():
 def render_current_step_safely(render_func):
     try:
         render_func()
-    except Exception as exc:
-        st.error("当前步骤运行失败，请检查数据配置或返回上一步重新设置。")
-        with st.expander("查看技术错误信息", expanded=False):
-            st.exception(exc)
+    except Exception:
+        st.error(
+            safe_app_error_message(
+                scenario="user_operation",
+                stage=f"workflow_step_{getattr(render_func, '__name__', 'unknown')}",
+            )
+        )
 
 
 def _render_current_step_renderer(step_id):

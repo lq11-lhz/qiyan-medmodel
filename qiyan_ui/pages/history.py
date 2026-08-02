@@ -5,6 +5,8 @@ import html
 import pandas as pd
 import streamlit as st
 
+from services.error_service import public_task_error_message, public_task_event_message
+
 
 _STATUS_LABELS = {
     "pending": "等待中",
@@ -173,7 +175,10 @@ def _render_event_timeline(events_df):
     event_html_parts = []
     for _, event in events_df.iterrows():
         safe_title = html.escape(str(_display_value(event.get("event_type"))))
-        safe_message = html.escape(str(_display_value(event.get("message"))))
+        public_message = public_task_event_message(
+            event.get("event_type"), event.get("message")
+        )
+        safe_message = html.escape(str(_display_value(public_message)))
         safe_time = html.escape(str(_format_utc_time(event.get("created_at"))))
         safe_progress = html.escape(str(_progress_value(event.get("progress"))))
         safe_duration = html.escape(str(_format_duration(event.get("阶段耗时（秒）"))))
@@ -221,7 +226,15 @@ def render_task_history_page(
             unsafe_allow_html=True,
         )
 
-        tasks = list_tasks_func(current_user_func()["id"])
+        tasks = [
+            {
+                **task,
+                "error_message": public_task_error_message(
+                    task.get("status"), task.get("error_message")
+                ),
+            }
+            for task in list_tasks_func(current_user_func()["id"])
+        ]
         if not tasks:
             st.markdown(
                 """

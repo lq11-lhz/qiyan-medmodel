@@ -25,6 +25,43 @@ from services.runtime_config import get_auth_code_secret
 from services.sms_service import send_sms_code, sms_enabled
 
 
+_AUTH_BUSINESS_MESSAGES = {
+    "password_too_short": "密码至少需要 8 位。",
+    "invalid_email": "请输入有效的邮箱。",
+    "sms_registration_disabled": "短信认证暂未启用，请使用邮箱注册。",
+    "email_already_registered": "该邮箱已注册，请直接登录。",
+    "phone_already_registered": "该手机号已注册，请直接登录。",
+    "sms_login_disabled": "短信认证暂未启用，请使用账号密码登录。",
+    "phone_not_registered": "该手机号尚未注册，请先注册账号。",
+    "phone_not_verified": "该手机号尚未完成认证，请先使用账号密码登录后到个人中心绑定。",
+    "code_rate_limited": "验证码发送过于频繁，请在 60 秒后重试。",
+    "contact_already_registered": "该邮箱或手机号已注册，请直接登录。",
+    "username_required": "请输入用户名 / 昵称。",
+    "password_mismatch": "两次输入的密码不一致。",
+    "registration_expired": "注册会话已失效，请重新注册。",
+    "username_taken": "该用户名已被使用，请换一个。",
+    "invalid_credentials": "账号或密码错误。",
+    "verification_required": "请先完成邮箱或手机号认证。",
+    "code_expired": "验证码不存在或已过期，请重新发送。",
+    "code_invalid": "验证码错误。",
+    "account_id_taken": "该启研账号已存在。",
+    "email_taken": "该邮箱已存在。",
+    "phone_taken": "该手机号已存在。",
+    "admin_identity_taken": "管理员账号、用户名、邮箱或手机号已存在。",
+}
+
+
+class AuthBusinessError(ValueError):
+    """Expected authentication outcome identified by a controlled code."""
+
+    def __init__(self, code: str):
+        if code not in _AUTH_BUSINESS_MESSAGES:
+            raise ValueError("Unknown authentication business error code.")
+        self.code = code
+        self.public_message = _AUTH_BUSINESS_MESSAGES[code]
+        super().__init__(self.public_message)
+
+
 _INIT_LOCK = threading.Lock()
 _INITIALIZED_DATABASES: set[str] = set()
 
@@ -156,7 +193,7 @@ def user_to_dict(user: User | None) -> dict | None:
 
 def password_hash(password: str) -> str:
     if len(password or "") < 8:
-        raise ValueError("密码至少需要 8 位。")
+        raise AuthBusinessError("password_too_short")
     salt = secrets.token_bytes(16)
     digest = hashlib.pbkdf2_hmac("sha256", password.encode("utf-8"), salt, 240000)
     return f"pbkdf2_sha256$240000${base64.b64encode(salt).decode()}${base64.b64encode(digest).decode()}"
@@ -199,28 +236,28 @@ def send_register_code(target_type: str, target_value: str) -> dict:
     target_type = (target_type or "").strip()
     target_value = (target_value or "").strip()
     if target_type not in {"email", "phone"} or not target_value:
-        raise ValueError("请输入有效的邮箱。")
+        raise AuthBusinessError("invalid_email")
     if target_type == "phone" and not sms_enabled():
-        raise ValueError("短信认证暂未启用，请使用邮箱注册。")
+        raise AuthBusinessError("sms_registration_disabled")
     with get_session() as session:
         if target_type == "email" and get_user_by_email(session, target_value):
-            raise ValueError("该邮箱已注册，请直接登录。")
+            raise AuthBusinessError("email_already_registered")
         if target_type == "phone" and get_user_by_phone(session, target_value):
-            raise ValueError("该手机号已注册，请直接登录。")
+            raise AuthBusinessError("phone_already_registered")
         _ensure_send_interval(session, target_type, target_value, "register")
         return _send_and_record_code(session, target_type, target_value, "register")
 
 
 def send_phone_login_code(phone: str) -> dict:
     if not sms_enabled():
-        raise ValueError("短信认证暂未启用，请使用账号密码登录。")
+        raise AuthBusinessError("sms_login_disabled")
     phone = (phone or "").strip()
     with get_session() as session:
         user = get_user_by_phone(session, phone)
         if not user:
-            raise ValueError("该手机号尚未注册，请先注册账号。")
+            raise AuthBusinessError("phone_not_registered")
         if not user.phone_verified:
-            raise ValueError("该手机号尚未完成认证，请先使用账号密码登录后到个人中心绑定。")
+            raise AuthBusinessError("phone_not_verified")
         _ensure_send_interval(session, "phone", phone, "login")
         return _send_and_record_code(session, "phone", phone, "login", user_id=user.id)
 
@@ -230,7 +267,7 @@ def _ensure_send_interval(session, target_type: str, target_value: str, purpose:
         target_type=target_type, target_value=target_value, purpose=purpose
     ).order_by(VerificationCode.id.desc()).first()
     if row and utc_now() - _as_aware(row.created_at) < timedelta(seconds=60):
-        raise ValueError("验证码发送过于频繁，请在 60 秒后重试。")
+        raise AuthBusinessError("code_rate_limited")
 
 
 def _send_and_record_code(session, target_type: str, target_value: str, purpose: str, user_id: int | None = None) -> dict:
@@ -290,7 +327,7 @@ def verify_register_code_and_create_user(target_type: str, target_value: str, co
             session.commit()
         except IntegrityError as exc:
             session.rollback()
-            raise ValueError("该邮箱或手机号已注册，请直接登录。") from exc
+            raise AuthBusinessError("contact_already_registered") from exc
         session.refresh(user)
         return user_to_dict(user)
 
@@ -298,16 +335,16 @@ def verify_register_code_and_create_user(target_type: str, target_value: str, co
 def complete_registration(user_id: int, username: str, password: str, confirm_password: str) -> dict:
     username = (username or "").strip()
     if not username:
-        raise ValueError("请输入用户名 / 昵称。")
+        raise AuthBusinessError("username_required")
     if password != confirm_password:
-        raise ValueError("两次输入的密码不一致。")
+        raise AuthBusinessError("password_mismatch")
     with get_session() as session:
         user = session.get(User, user_id)
         if not user:
-            raise ValueError("注册会话已失效，请重新注册。")
+            raise AuthBusinessError("registration_expired")
         existing = session.query(User).filter(User.username == username, User.id != user_id).first()
         if existing:
-            raise ValueError("该用户名已被使用，请换一个。")
+            raise AuthBusinessError("username_taken")
         user.username = username
         user.password_hash = password_hash(password)
         user.is_active = True
@@ -321,9 +358,9 @@ def authenticate(identifier: str, password: str) -> dict:
     with get_session() as session:
         user = find_user_for_login(session, identifier)
         if not user or not user.is_active or not verify_password(password, user.password_hash):
-            raise ValueError("账号或密码错误。")
+            raise AuthBusinessError("invalid_credentials")
         if user.role != "admin" and not (user.email_verified or user.phone_verified):
-            raise ValueError("请先完成邮箱或手机号认证。")
+            raise AuthBusinessError("verification_required")
         user.last_login_at = utc_now()
         user.updated_at = utc_now()
         session.commit()
@@ -336,9 +373,9 @@ def authenticate_phone_code(phone: str, code: str) -> dict:
     with get_session() as session:
         user = get_user_by_phone(session, phone)
         if not user:
-            raise ValueError("该手机号尚未注册，请先注册账号。")
+            raise AuthBusinessError("phone_not_registered")
         if not user.phone_verified:
-            raise ValueError("该手机号尚未完成认证，请先使用账号密码登录后到个人中心绑定。")
+            raise AuthBusinessError("phone_not_verified")
         _consume_code(session, "phone", phone, "login", code)
         user.last_login_at = utc_now()
         user.updated_at = utc_now()
@@ -350,10 +387,10 @@ def authenticate_phone_code(phone: str, code: str) -> dict:
 def _consume_code(session, target_type: str, target_value: str, purpose: str, code: str) -> VerificationCode:
     row = latest_code(session, target_type, (target_value or "").strip(), purpose)
     if not row or _as_aware(row.expires_at) < utc_now():
-        raise ValueError("验证码不存在或已过期，请重新发送。")
+        raise AuthBusinessError("code_expired")
     expected = _code_hash(target_type, (target_value or "").strip(), purpose, str(code).strip())
     if not hmac.compare_digest(row.code_hash, expected):
-        raise ValueError("验证码错误。")
+        raise AuthBusinessError("code_invalid")
     row.consumed_at = utc_now()
     session.flush()
     return row
@@ -363,11 +400,11 @@ def create_admin(username: str, password: str, email: str | None = None, phone: 
     with get_session() as session:
         resolved_account_id = (account_id or generate_account_id(session)).strip().upper()
         if get_user_by_account_id(session, resolved_account_id):
-            raise ValueError("该启研账号已存在。")
+            raise AuthBusinessError("account_id_taken")
         if email and get_user_by_email(session, email):
-            raise ValueError("该邮箱已存在。")
+            raise AuthBusinessError("email_taken")
         if phone and get_user_by_phone(session, phone):
-            raise ValueError("该手机号已存在。")
+            raise AuthBusinessError("phone_taken")
         user = User(
             account_id=resolved_account_id,
             username=(username or "").strip(),
@@ -384,7 +421,7 @@ def create_admin(username: str, password: str, email: str | None = None, phone: 
             session.commit()
         except IntegrityError as exc:
             session.rollback()
-            raise ValueError("管理员账号、用户名、邮箱或手机号已存在。") from exc
+            raise AuthBusinessError("admin_identity_taken") from exc
         session.refresh(user)
         return user_to_dict(user)
 
