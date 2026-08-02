@@ -117,6 +117,7 @@ from src import platform_services as platform
 from services import model_service
 from services import job_service, quick_job_service, storage_service
 from services import perf_service
+from services.error_service import public_job_error_message
 from cloud_app import jobs as cloud_jobs
 from qiyan_ui.assets import image_data_uri, mascot_img_html
 from qiyan_ui.config import (
@@ -2419,8 +2420,10 @@ def render_job_status(job_id, load_training_result=False):
     c2.metric("状态", job["status"])
     c3.metric("进度", f"{job.get('progress', 0)}%")
     st.progress(clamp_progress_value((job.get("progress") or 0) / 100))
-    if job.get("error_message") and job["status"] in {"running", "failed"}:
+    if job.get("error_message") and job["status"] == "running":
         st.caption(job["error_message"])
+    elif job["status"] == "failed":
+        st.caption(public_job_error_message(job.get("error_message")))
     if job["status"] == "queued":
         st.info("任务已入队。请启动 school_worker，页面无需保持打开。")
     elif job["status"] == "running":
@@ -2457,7 +2460,7 @@ def render_job_status(job_id, load_training_result=False):
             if load_training_job_result_into_session(job):
                 st.rerun()
     elif job["status"] == "failed":
-        st.error(job.get("error_message") or "任务执行失败。")
+        st.error(public_job_error_message(job.get("error_message")))
 
 
 def parse_topk_candidates(text, max_features):
@@ -7499,7 +7502,12 @@ def render_quick_job_details(job):
         st.write(f"创建时间：{job.get('created_at') or '未记录'}")
         st.write(f"开始时间：{job.get('started_at') or '尚未开始'}")
         if job.get("error_message"):
-            st.write(f"当前阶段 / 错误信息：{job['error_message']}")
+            message = (
+                public_job_error_message(job.get("error_message"))
+                if job.get("status") == "failed"
+                else job["error_message"]
+            )
+            st.write(f"当前阶段 / 错误信息：{message}")
 
 
 def render_quick_job_waiting_actions(job):
@@ -7608,7 +7616,11 @@ def render_quick_auto_training_page():
 
     if status in {"failed", "cancelled"}:
         st.markdown("## 快速建模失败" if status == "failed" else "## 快速建模任务已取消")
-        st.error(job.get("error_message") or "任务失败，请检查数据与目标变量后重新提交。")
+        st.error(
+            public_job_error_message(job.get("error_message"))
+            if status == "failed"
+            else "任务已取消。"
+        )
         reason_col, modify_col, resubmit_col = st.columns(3)
         with reason_col:
             st.button(

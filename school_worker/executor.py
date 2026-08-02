@@ -19,7 +19,7 @@ from sklearn.metrics import (
 )
 
 from cloud_app import jobs as cloud_jobs
-from services import job_service, model_service, report_service, storage_service
+from services import error_service, job_service, model_service, report_service, storage_service
 from services.training_modes import execute_training_mode
 from src.medical_metrics import compute_binary_clinical_metrics
 from src.modeling import (
@@ -420,34 +420,48 @@ def execute_job(job: dict[str, Any]) -> dict[str, Any]:
             return execute_save_model_job(job)
         raise ValueError(f"Unsupported job type: {job['task_type']}")
     except Exception as exc:
-        logger.exception(
-            "Job execution failed: job_id=%s task_type=%s",
-            job.get("job_id"),
-            job.get("task_type"),
+        error_id = error_service.new_error_id()
+        stage = error_service.job_error_stage(job.get("task_type"))
+        workflow_run_id = (job.get("config") or {}).get("workflow_run_id")
+        error_service.log_exception(
+            logger,
+            error_id=error_id,
+            job_id=job.get("job_id"),
+            workflow_run_id=workflow_run_id,
+            stage=stage,
         )
-        error_path = storage_service.resolve_storage_reference(
-            job["output_dir"], must_exist=False
-        ) / "error.txt"
-        error_context = {
-            "job_id": job.get("job_id"),
-            "task_type": job.get("task_type"),
-            "mode": (job.get("config") or {}).get("mode"),
-            "status": "failed",
-            "error_code": "job_execution_failed",
-            "error_message": "任务执行失败，请稍后重试或联系管理员。",
-            "failed_stage": (job.get("config") or {}).get("mode") or job.get("task_type"),
-        }
+        safe_message = error_service.safe_error_message(
+            scenario="async_job", error_id=error_id
+        )
+        error_context = error_service.safe_error_context(
+            error_id=error_id,
+            error_type=error_service.classify_exception(exc),
+            stage=stage,
+            job_id=job.get("job_id"),
+        )
         try:
-            error_path.parent.mkdir(parents=True, exist_ok=True)
-            error_path.write_text(
+            output_dir = storage_service.resolve_storage_reference(
+                job["output_dir"], must_exist=False
+            )
+            output_dir.mkdir(parents=True, exist_ok=True)
+            (output_dir / "error.txt").write_text(safe_message, encoding="utf-8")
+            (output_dir / "error_context.json").write_text(
                 json.dumps(error_context, ensure_ascii=False, indent=2), encoding="utf-8"
             )
         except Exception:
-            logger.exception("Failed to write safe job error summary: job_id=%s", job.get("job_id"))
+            error_service.log_exception(
+                logger,
+                error_id=error_id,
+                job_id=job.get("job_id"),
+                workflow_run_id=workflow_run_id,
+                stage="error_persistence",
+            )
         cloud_jobs.update_job_status(
             job["job_id"],
             status="failed",
             progress=100,
-            error_message=json.dumps(error_context, ensure_ascii=False)[:1000],
+            error_message=safe_message,
         )
-        raise JobExecutionError(f"Job {job.get('job_id')} failed") from exc
+        raise JobExecutionError(
+            f"Job {job.get('job_id')} failed ({error_id})"
+        ) from exc
