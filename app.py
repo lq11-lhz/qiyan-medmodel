@@ -7,8 +7,19 @@ import importlib
 import logging
 import uuid
 import contextlib
+import sys
 from io import BytesIO
 from pathlib import Path
+
+from services.runtime_config import RuntimeConfigError, get_runtime_config, validate_production_config
+
+
+if __name__ == "__main__":
+    try:
+        validate_production_config()
+    except RuntimeConfigError as exc:
+        print(f"Runtime configuration invalid: {exc}", file=sys.stderr)
+        raise SystemExit(2) from None
 
 import joblib
 import matplotlib.pyplot as plt
@@ -106,7 +117,6 @@ from src import platform_services as platform
 from services import model_service
 from services import job_service, quick_job_service, storage_service
 from services import perf_service
-from services.runtime_config import get_runtime_config
 from cloud_app import jobs as cloud_jobs
 from qiyan_ui.assets import image_data_uri, mascot_img_html
 from qiyan_ui.config import (
@@ -9206,6 +9216,7 @@ def render_navigation_fragment(main_surface):
 
 def _main_impl():
     _workflow_debug("MAIN_START")
+    validate_production_config(app_password=get_configured_app_password())
     _perf_call("runtime_config", get_runtime_config)
     _perf_call("css.total", inject_css)
     _perf_call("static.preload", preload_global_static_assets)
@@ -9228,7 +9239,11 @@ def main():
     run_token = perf_service.set_run_id(run_id)
     started_at = time.perf_counter()
     try:
-        return _main_impl()
+        try:
+            return _main_impl()
+        except RuntimeConfigError as exc:
+            logger.error("Runtime configuration validation failed: %s", exc)
+            raise SystemExit(2) from None
     finally:
         _perf_debug("MAIN_TOTAL", started_at, run_id=run_id)
         perf_service.reset_run_id(run_token)

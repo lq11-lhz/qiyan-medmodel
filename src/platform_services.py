@@ -246,7 +246,7 @@ def authenticate(login_name, password):
 
 
 def _code_hash(user_id, purpose, code):
-    secret = os.getenv("AUTH_CODE_SECRET") or "local-dev-auth-code-secret"
+    secret = auth_service.get_auth_code_secret()
     raw = f"{user_id}:{purpose}:{code}".encode("utf-8")
     return hmac.new(secret.encode("utf-8"), raw, hashlib.sha256).hexdigest()
 

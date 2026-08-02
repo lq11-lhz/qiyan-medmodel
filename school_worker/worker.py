@@ -11,6 +11,16 @@ import uuid
 from dataclasses import dataclass
 from pathlib import Path
 
+from services.runtime_config import RuntimeConfigError, validate_production_config
+
+
+if __name__ == "__main__":
+    try:
+        validate_production_config()
+    except RuntimeConfigError as exc:
+        print(f"Runtime configuration invalid: {exc}", file=sys.stderr)
+        raise SystemExit(2) from None
+
 from cloud_app import jobs as cloud_jobs
 from services import job_service
 from school_worker.executor import JobExecutionError, execute_job
@@ -123,6 +133,11 @@ def run_once(
 
 
 def main() -> None:
+    try:
+        validate_production_config()
+    except RuntimeConfigError as exc:
+        print(f"Runtime configuration invalid: {exc}", file=sys.stderr)
+        raise SystemExit(2) from None
     logging.basicConfig(
         level=os.getenv("LOG_LEVEL", "INFO").upper(),
         format="%(asctime)s %(levelname)s %(name)s %(message)s",

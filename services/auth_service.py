@@ -21,6 +21,7 @@ from database.repositories import (
     latest_code,
 )
 from services.email_service import SMTP_CONFIG_ERROR, send_email_code, smtp_configured
+from services.runtime_config import get_auth_code_secret
 from services.sms_service import send_sms_code, sms_enabled
 
 
@@ -171,7 +172,7 @@ def verify_password(password: str, stored: str) -> bool:
 
 
 def _code_hash(target_type: str, target_value: str, purpose: str, code: str) -> str:
-    secret = os.getenv("AUTH_CODE_SECRET") or "local-dev-auth-code-secret"
+    secret = get_auth_code_secret()
     raw = f"{target_type}:{target_value}:{purpose}:{code}".encode("utf-8")
     return hmac.new(secret.encode("utf-8"), raw, hashlib.sha256).hexdigest()
 
