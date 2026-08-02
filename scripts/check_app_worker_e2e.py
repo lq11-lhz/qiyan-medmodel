@@ -123,7 +123,10 @@ def test_worker_once_failure_exit_and_safe_error(monkeypatch, tmp_path):
     assert stored["status"] == "failed"
     assert str(tmp_path) not in (stored["error_message"] or "")
     assert "Traceback" not in (stored["error_message"] or "")
-    error_payload = json.loads(stored["error_message"])
-    assert error_payload["error_code"] == "job_execution_failed"
-    assert error_payload["error_message"] == "任务执行失败，请稍后重试或联系管理员。"
-
+    assert stored["error_message"].startswith("任务执行失败，请稍后重试或联系管理员。\n错误编号：ERR-")
+    error_path = storage_service.resolve_storage_reference(stored["output_dir"]) / "error.txt"
+    assert error_path.read_text(encoding="utf-8") == stored["error_message"]
+    error_context = json.loads(
+        (error_path.parent / "error_context.json").read_text(encoding="utf-8")
+    )
+    assert set(error_context) == {"error_id", "error_type", "stage", "job_id"}
