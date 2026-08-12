@@ -986,6 +986,78 @@ def safe_admin_error_message(*, stage, task_id=None, job_id=None, workflow_run_i
     return error_service.safe_admin_operation_message(error_id=error_id)
 
 
+PUBLIC_JOB_METRIC_FIELDS = (
+    "ACC",
+    "Accuracy",
+    "AUC",
+    "ROC-AUC",
+    "F1",
+    "F1-score",
+    "Precision",
+    "Recall",
+    "Sen",
+    "Spe",
+    "R2",
+    "MAE",
+    "RMSE",
+    "test_acc",
+    "test_auc",
+)
+
+
+def public_job_result_summary(payload, *, job=None):
+    """Return a controlled successful-job summary without storage references."""
+    payload = payload or {}
+    job = job or {}
+    fields = (
+        "job_id",
+        "task_type",
+        "mode",
+        "status",
+        "best_model_name",
+        "model_count",
+        "model_id",
+        "training_job_id",
+        "feature_order_enforced",
+    )
+    summary = {
+        key: payload.get(key, job.get(key))
+        for key in fields
+        if payload.get(key, job.get(key)) is not None
+    }
+    metrics = payload.get("metrics")
+    if isinstance(metrics, dict):
+        safe_metrics = {
+            key: metrics.get(key)
+            for key in PUBLIC_JOB_METRIC_FIELDS
+            if isinstance(metrics.get(key), (int, float, bool))
+        }
+        if safe_metrics:
+            summary["metrics"] = safe_metrics
+    return summary
+
+
+def public_failure_dataframe(frame):
+    """Hide raw historical exceptions in user-visible model diagnostics."""
+    safe_frame = frame.copy()
+    if "error" in safe_frame.columns:
+        has_error = safe_frame["error"].notna() & safe_frame["error"].astype(str).ne("")
+        safe_frame.loc[has_error, "error"] = "处理失败，详细信息已隐藏。"
+    return safe_frame
+
+
+def public_training_log(lines):
+    """Hide exception suffixes from historical failed-model log lines."""
+    safe_lines = []
+    for line in lines or []:
+        text = str(line)
+        if text.startswith("失败:"):
+            prefix, separator, _detail = text.partition(" - ")
+            text = f"{prefix} - 失败详情已隐藏。" if separator else "失败详情已隐藏。"
+        safe_lines.append(text)
+    return safe_lines
+
+
 def admin_task_rows(tasks):
     """Return the administrator task diagnostic whitelist."""
     rows = []
@@ -1122,6 +1194,24 @@ def admin_usage_rows(logs):
     return [{key: row.get(key) for key in fields} for row in logs or []]
 
 
+def admin_feedback_rows(feedback):
+    """Return only fields required by administrator feedback workflows."""
+    fields = (
+        "id",
+        "user_id",
+        "username",
+        "task_id",
+        "feedback_type",
+        "content",
+        "contact",
+        "current_page",
+        "status",
+        "created_at",
+        "admin_note",
+    )
+    return [{key: row.get(key) for key in fields} for row in feedback or []]
+
+
 def render_admin_rows(*, loader, stage, key, height, transform=lambda rows: rows):
     """Load and render one administrator table behind a single safe boundary."""
     try:
@@ -1230,6 +1320,7 @@ def render_admin_page():
             stage="admin_feedback_query",
             key="admin_feedback",
             height=330,
+            transform=admin_feedback_rows,
         )
         if feedback_rows:
             selected = st.selectbox("选择反馈", feedback_rows, format_func=lambda row: f"#{row['id']} {row['username']} - {row['status']}", key="admin_feedback_row")
@@ -2730,7 +2821,7 @@ def render_job_status(job_id, load_training_result=False):
                 try:
                     result_path = storage_service.resolve_storage_reference(job["result_json_path"])
                     result_payload = json.loads(result_path.read_text(encoding="utf-8"))
-                    st.json(result_payload)
+                    st.json(public_job_result_summary(result_payload, job=job))
                 except (storage_service.StorageReferenceError, OSError, ValueError, json.JSONDecodeError):
                     result_payload = {}
                     st.info("任务结果文件不可用。")
@@ -7809,7 +7900,7 @@ def render_standard_training_page():
             cv_fold_results = st.session_state.get("cv_fold_results")
             if cv_fold_results is not None and not cv_fold_results.empty:
                 with st.expander("查看每折交叉验证结果", expanded=False):
-                    render_dataframe(round_numeric_df(cv_fold_results, 4), key="standard_cv_fold_results", height=340, hide_index=True)
+                    render_dataframe(round_numeric_df(public_failure_dataframe(cv_fold_results), 4), key="standard_cv_fold_results", height=340, hide_index=True)
         figures = st.session_state.get("figures_dict", {})
         if figures.get("standard_multi_roc") is not None:
             st.caption("ROC 曲线展示的是独立测试集表现，不是 CV 平均 ROC。")
@@ -7818,7 +7909,7 @@ def render_standard_training_page():
             render_plotly_chart_card(figures["standard_metric_bars"], "模型指标对比", "用于比较候选模型在关键指标上的表现。", "standard_training_metric_bars")
         if st.session_state.get("failed_models"):
             with st.expander("查看失败模型", expanded=False):
-                render_dataframe(pd.DataFrame(st.session_state["failed_models"]), key="standard_training_failed_models_done", height=220, hide_index=True)
+                render_dataframe(public_failure_dataframe(pd.DataFrame(st.session_state["failed_models"])), key="standard_training_failed_models_done", height=220, hide_index=True)
 
 
 def render_quick_job_details(job):
@@ -8064,11 +8155,11 @@ def render_training_page():
             st.success(f"训练完成，共成功训练 {success_count} 个模型，失败 {fail_count} 个模型。")
             st.caption(f"本次训练使用数据：{st.session_state.get('last_training_data_source', training_source)}，shape={st.session_state.get('last_training_shape', df.shape if df is not None else None)}")
             if st.session_state.get("training_log"):
-                st.text_area("训练日志", value="\n".join(st.session_state["training_log"]), height=220, disabled=True, key="training_log_display_done")
+                st.text_area("训练日志", value="\n".join(public_training_log(st.session_state["training_log"])), height=220, disabled=True, key="training_log_display_done")
             if st.session_state.get("trained_models"):
                 st.write("已完成模型列表：", list(st.session_state["trained_models"].keys()))
             if st.session_state.get("failed_models"):
-                render_dataframe(pd.DataFrame(st.session_state["failed_models"]), key="failed_models_done", height=220, hide_index=True)
+                render_dataframe(public_failure_dataframe(pd.DataFrame(st.session_state["failed_models"])), key="failed_models_done", height=220, hide_index=True)
         if False and train_clicked:
             if not selected_model_names:
                 st.error("请至少选择一个模型。")
@@ -8220,6 +8311,7 @@ def render_feature_topk_page(step_id="topk"):
             training_df, _ = current_training_dataframe()
             if training_df is None or not selected_model_name:
                 st.error("缺少训练数据或当前最佳模型，无法提交 TopK job。")
+                return
             else:
                 job = create_training_job_from_session(
                     training_df,
@@ -8690,7 +8782,7 @@ def render_model_compare_page():
             cv_fold_results = st.session_state.get("cv_fold_results")
             if cv_fold_results is not None and not cv_fold_results.empty:
                 with st.expander("查看每折交叉验证结果", expanded=False):
-                    render_dataframe(round_numeric_df(cv_fold_results, 4), key="model_compare_cv_fold_results", height=340, hide_index=True)
+                    render_dataframe(round_numeric_df(public_failure_dataframe(cv_fold_results), 4), key="model_compare_cv_fold_results", height=340, hide_index=True)
         figures = st.session_state.get("figures_dict", {})
         if figures.get("standard_multi_roc") is not None:
             st.caption("ROC 曲线展示的是独立测试集表现，不是 CV 平均 ROC。")

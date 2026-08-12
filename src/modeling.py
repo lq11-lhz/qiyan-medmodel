@@ -1,3 +1,5 @@
+import logging
+
 import numpy as np
 import pandas as pd
 from sklearn.model_selection import train_test_split, StratifiedKFold, KFold
@@ -24,6 +26,10 @@ from sklearn.metrics import (
     accuracy_score, average_precision_score, precision_score, recall_score, f1_score, roc_auc_score,
     confusion_matrix
 )
+
+
+logger = logging.getLogger(__name__)
+SAFE_MODEL_FAILURE_MESSAGE = "模型训练失败，详细信息已记录。"
 
 
 # 分类任务模型列表
@@ -503,9 +509,10 @@ def train_multiple_models(
                 "confusion_matrix_df": confusion_matrix_df,
             }
             training_log.append(f"成功: {model_name}")
-        except Exception as exc:
-            failed_models.append({"model_name": model_name, "error": str(exc)})
-            training_log.append(f"失败: {model_name} - {exc}")
+        except Exception:
+            logger.exception("Model training failed model_name=%s", model_name)
+            failed_models.append({"model_name": model_name, "error": SAFE_MODEL_FAILURE_MESSAGE})
+            training_log.append(f"失败: {model_name} - {SAFE_MODEL_FAILURE_MESSAGE}")
 
     metrics_df = pd.DataFrame(rows)
     score_col = "F1" if task_type == "分类" else "R2"

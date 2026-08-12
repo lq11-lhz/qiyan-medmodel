@@ -1,3 +1,4 @@
+import logging
 import time
 
 import numpy as np
@@ -17,6 +18,11 @@ from sklearn.svm import SVC
 from sklearn.tree import DecisionTreeClassifier
 
 from src.metrics import evaluate_binary_classifier, metrics_to_row
+
+
+logger = logging.getLogger(__name__)
+SAFE_MODEL_FAILURE_MESSAGE = "模型训练失败，详细信息已记录。"
+SAFE_CV_FAILURE_MESSAGE = "交叉验证失败，详细信息已记录。"
 
 
 MODEL_ORDER = [
@@ -49,8 +55,9 @@ def optional_model_imports(random_state=42):
             random_state=random_state,
             n_jobs=-1,
         )
-    except Exception as exc:
-        messages.append(f"XGBoost：未安装或不可用，训练时将自动跳过。原因：{exc}")
+    except Exception:
+        logger.exception("Optional model dependency unavailable model_name=XGBoost")
+        messages.append("XGBoost：未安装或不可用，训练时将自动跳过。")
     try:
         from lightgbm import LGBMClassifier
         models["LightGBM"] = LGBMClassifier(
@@ -63,8 +70,9 @@ def optional_model_imports(random_state=42):
             n_jobs=-1,
             verbose=-1,
         )
-    except Exception as exc:
-        messages.append(f"LightGBM：未安装或不可用，训练时将自动跳过。原因：{exc}")
+    except Exception:
+        logger.exception("Optional model dependency unavailable model_name=LightGBM")
+        messages.append("LightGBM：未安装或不可用，训练时将自动跳过。")
     return models, messages
 
 
@@ -265,15 +273,20 @@ def run_stratified_kfold_cv(model_name, estimator, X_train, y_train, n_splits=5,
                 "fn": fold_eval["FN"],
                 "tp": fold_eval["TP"],
                 "status": "ok",
-                "error": fold_eval.get("auc_error", ""),
+                "error": SAFE_CV_FAILURE_MESSAGE if fold_eval.get("auc_error") else "",
             })
-        except Exception as exc:
+        except Exception:
+            logger.exception(
+                "Cross-validation fold failed model_name=%s fold=%s",
+                model_name,
+                fold_idx,
+            )
             fold_rows.append({
                 "model": model_name,
                 "model_name": model_name,
                 "fold": fold_idx,
                 "status": "failed",
-                "error": str(exc),
+                "error": SAFE_CV_FAILURE_MESSAGE,
             })
 
     fold_df = pd.DataFrame(fold_rows)
@@ -403,8 +416,9 @@ def compare_models(
                 "feature_importance_df": get_feature_importance(pipeline, X_test, y_test, feature_cols, random_state=random_state),
             }
             rows.append(row)
-        except Exception as exc:
-            failed_models.append({"model_name": model_name, "error": str(exc)})
+        except Exception:
+            logger.exception("Standard model training failed model_name=%s", model_name)
+            failed_models.append({"model_name": model_name, "error": SAFE_MODEL_FAILURE_MESSAGE})
 
     metrics_df = pd.DataFrame(rows)
     cv_fold_results = pd.concat(cv_fold_result_dfs, ignore_index=True) if cv_fold_result_dfs else pd.DataFrame()
