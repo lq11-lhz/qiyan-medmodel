@@ -32,6 +32,43 @@ def decorated_fragment_names(source: str) -> set[str]:
     return names
 
 
+def has_training_result_rerun_contract(source: str) -> bool:
+    tree = ast.parse(source)
+    render_job_status = next(
+        (
+            node
+            for node in tree.body
+            if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef))
+            and node.name == "render_job_status"
+        ),
+        None,
+    )
+    if render_job_status is None:
+        return False
+
+    for node in ast.walk(render_job_status):
+        if not isinstance(node, ast.If):
+            continue
+        loads_training_result = any(
+            isinstance(candidate, ast.Call)
+            and isinstance(candidate.func, ast.Name)
+            and candidate.func.id == "load_training_job_result_into_session"
+            for candidate in ast.walk(node.test)
+        )
+        reruns_on_success = any(
+            isinstance(candidate, ast.Call)
+            and isinstance(candidate.func, ast.Attribute)
+            and isinstance(candidate.func.value, ast.Name)
+            and candidate.func.value.id == "st"
+            and candidate.func.attr == "rerun"
+            for statement in node.body
+            for candidate in ast.walk(statement)
+        )
+        if loads_training_result and reruns_on_success:
+            return True
+    return False
+
+
 def main() -> int:
     app_source = APP_PATH.read_text(encoding="utf-8")
     dashboard_source = DASHBOARD_PATH.read_text(encoding="utf-8")
@@ -52,7 +89,7 @@ def main() -> int:
     assert [path.relative_to(PROJECT_ROOT / "static").as_posix() for path in (PROJECT_ROOT / "static").rglob("*") if path.is_file()] == [
         "dashboard/qiyan_dashboard_hero_illustration.png"
     ]
-    assert app_source.count("st.rerun(") == 3
+    assert has_training_result_rerun_contract(app_source)
 
     print("Batch 6B fragment/static rendering checks passed.")
     return 0
