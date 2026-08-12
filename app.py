@@ -970,18 +970,191 @@ def render_feedback_page():
     )
 
 
+def safe_admin_error_message(*, stage, task_id=None, job_id=None, workflow_run_id=None):
+    """Return one safe admin error and log the active exception once."""
+    error_id = error_service.new_error_id()
+    admin_user = current_user() or {}
+    error_service.log_admin_exception(
+        logger,
+        error_id=error_id,
+        admin_user_id=admin_user.get("id"),
+        stage=stage,
+        task_id=task_id,
+        job_id=job_id,
+        workflow_run_id=workflow_run_id,
+    )
+    return error_service.safe_admin_operation_message(error_id=error_id)
+
+
+def admin_task_rows(tasks):
+    """Return the administrator task diagnostic whitelist."""
+    rows = []
+    for task in tasks or []:
+        row = {
+            "task_id": task.get("id"),
+            "user_id": task.get("user_id"),
+            "status": task.get("status"),
+            "progress": task.get("progress"),
+            "created_at": task.get("created_at"),
+            "started_at": task.get("started_at"),
+            "finished_at": task.get("finished_at"),
+        }
+        if task.get("status") == "failed":
+            row.update(
+                error_service.public_admin_error_details(
+                    task.get("error_message"),
+                    scenario="sync_task",
+                    task_id=task.get("id"),
+                    user_id=task.get("user_id"),
+                    status=task.get("status"),
+                    progress=task.get("progress"),
+                    created_at=task.get("created_at"),
+                    started_at=task.get("started_at"),
+                    finished_at=task.get("finished_at"),
+                )
+            )
+        rows.append(row)
+    return rows
+
+
+def admin_user_rows(users):
+    """Return only fields required by administrator user-list workflows."""
+    fields = (
+        "id",
+        "account_id",
+        "username",
+        "role",
+        "is_active",
+        "task_count",
+        "created_at",
+        "updated_at",
+        "last_login_at",
+    )
+    return [{key: user.get(key) for key in fields} for user in users or []]
+
+
+def admin_job_rows(jobs):
+    """Return the administrator async-job diagnostic whitelist."""
+    rows = []
+    for job in jobs or []:
+        row = {
+            "job_id": job.get("job_id"),
+            "user_id": job.get("user_id"),
+            "status": job.get("status"),
+            "progress": job.get("progress"),
+            "created_at": job.get("created_at"),
+            "started_at": job.get("started_at"),
+            "finished_at": job.get("finished_at"),
+        }
+        if job.get("status") == "failed":
+            row.update(
+                error_service.public_admin_error_details(
+                    job.get("error_message"),
+                    scenario="async_job",
+                    stage=error_service.job_error_stage(job.get("task_type")),
+                    job_id=job.get("job_id"),
+                    user_id=job.get("user_id"),
+                    status=job.get("status"),
+                    progress=job.get("progress"),
+                    created_at=job.get("created_at"),
+                    started_at=job.get("started_at"),
+                    finished_at=job.get("finished_at"),
+                )
+            )
+        rows.append(row)
+    return rows
+
+
+def admin_event_rows(events, *, failures_only=True):
+    """Sanitize controlled failure events and preserve normal progress messages."""
+    rows = []
+    for event in events or []:
+        is_failure = error_service.is_sync_failure_event_type(event.get("event_type"))
+        if failures_only and not is_failure:
+            continue
+        row = {
+            "event_id": event.get("id"),
+            "task_id": event.get("task_id"),
+            "user_id": event.get("user_id"),
+            "event_type": event.get("event_type"),
+            "progress": event.get("progress"),
+            "created_at": event.get("created_at"),
+        }
+        if is_failure:
+            row.update(
+                error_service.public_admin_error_details(
+                    event.get("message"),
+                    scenario="sync_stage",
+                    task_id=event.get("task_id"),
+                    user_id=event.get("user_id"),
+                    progress=event.get("progress"),
+                    created_at=event.get("created_at"),
+                )
+            )
+        else:
+            row["message"] = event.get("message")
+        rows.append(row)
+    return rows
+
+
+def admin_model_rows(models):
+    """Remove artifact paths and model-input metadata from the administrator table."""
+    fields = (
+        "id",
+        "model_id",
+        "user_id",
+        "task_id",
+        "training_job_id",
+        "model_name",
+        "model_type",
+        "algorithm_name",
+        "training_time_seconds",
+        "created_at",
+        "updated_at",
+        "is_active",
+    )
+    return [{key: model.get(key) for key in fields} for model in models or []]
+
+
+def admin_usage_rows(logs):
+    """Exclude free-form metadata and account names from administrator diagnostics."""
+    fields = ("id", "user_id", "task_id", "feature_name", "page_name", "action_name", "created_at")
+    return [{key: row.get(key) for key in fields} for row in logs or []]
+
+
+def render_admin_rows(*, loader, stage, key, height, transform=lambda rows: rows):
+    """Load and render one administrator table behind a single safe boundary."""
+    try:
+        rows = loader()
+        transformed_rows = transform(rows)
+        render_dataframe(
+            pd.DataFrame(transformed_rows), key=key, height=height, hide_index=True
+        )
+        return transformed_rows
+    except Exception:
+        st.error(safe_admin_error_message(stage=stage))
+        return []
+
+
 def update_admin_feedback_callback():
     selected = st.session_state.get("admin_feedback_row") or {}
     st.session_state.pop("admin_feedback_error", None)
+    st.session_state.pop("admin_feedback_message", None)
+    status = st.session_state.get("admin_feedback_status")
+    if status not in platform.FEEDBACK_STATUS_VALUES:
+        st.session_state["admin_feedback_error"] = "反馈状态无效。"
+        return
     try:
         platform.update_feedback(
             selected.get("id"),
-            st.session_state.get("admin_feedback_status"),
+            status,
             st.session_state.get("admin_feedback_note", ""),
         )
         st.session_state["admin_feedback_message"] = "反馈状态已更新。"
-    except Exception as exc:
-        st.session_state["admin_feedback_error"] = str(exc)
+    except Exception:
+        st.session_state["admin_feedback_error"] = safe_admin_error_message(
+            stage="admin_feedback_update", task_id=selected.get("task_id")
+        )
 
 
 def render_admin_page():
@@ -993,27 +1166,71 @@ def render_admin_page():
         ["用户列表", "任务状态", "保存模型", "任务错误日志", "功能使用日志", "反馈列表"]
     )
     with users_tab:
-        users = platform.list_users()
-        render_dataframe(pd.DataFrame(users), key="admin_users", height=330, hide_index=True)
+        users = render_admin_rows(
+            loader=platform.list_users,
+            stage="admin_users_query",
+            key="admin_users",
+            height=330,
+            transform=admin_user_rows,
+        )
         if users:
             selected_user = st.selectbox("用户详情", users, format_func=lambda row: f"#{row['id']} {row['username']}", key="admin_selected_user")
-            user_tasks = platform.list_tasks(selected_user["id"])
-            st.json({k: v for k, v in selected_user.items() if k != "password_hash"})
-            render_dataframe(pd.DataFrame(user_tasks), key="admin_user_tasks", height=240, hide_index=True)
+            st.json(selected_user)
+            render_admin_rows(
+                loader=lambda: platform.list_tasks(selected_user["id"]),
+                stage="admin_user_tasks_query",
+                key="admin_user_tasks",
+                height=240,
+                transform=admin_task_rows,
+            )
     with tasks_tab:
-        render_dataframe(pd.DataFrame(platform.list_tasks(is_admin=True)), key="admin_tasks", height=400, hide_index=True)
+        st.markdown("### 异步 Job")
+        render_admin_rows(
+            loader=cloud_jobs.list_jobs_internal,
+            stage="admin_jobs_query",
+            key="admin_jobs",
+            height=300,
+            transform=admin_job_rows,
+        )
+        st.markdown("### 同步任务")
+        render_admin_rows(
+            loader=lambda: platform.list_tasks(is_admin=True),
+            stage="admin_tasks_query",
+            key="admin_tasks",
+            height=400,
+            transform=admin_task_rows,
+        )
     with models_tab:
-        rows = model_service.list_models(is_admin=True)
-        render_dataframe(pd.DataFrame(rows), key="admin_trained_models", height=360, hide_index=True)
+        render_admin_rows(
+            loader=lambda: model_service.list_models(is_admin=True),
+            stage="admin_models_query",
+            key="admin_trained_models",
+            height=360,
+            transform=admin_model_rows,
+        )
     with events_tab:
-        events = platform.list_task_events()
-        errors = [event for event in events if event["event_type"] == "任务失败"]
-        render_dataframe(pd.DataFrame(errors), key="admin_errors", height=350, hide_index=True)
+        render_admin_rows(
+            loader=platform.list_task_events,
+            stage="admin_events_query",
+            key="admin_errors",
+            height=350,
+            transform=admin_event_rows,
+        )
     with usage_tab:
-        render_dataframe(pd.DataFrame(platform.list_usage_logs()), key="admin_usage", height=360, hide_index=True)
+        render_admin_rows(
+            loader=platform.list_usage_logs,
+            stage="admin_usage_query",
+            key="admin_usage",
+            height=360,
+            transform=admin_usage_rows,
+        )
     with feedback_tab:
-        feedback_rows = platform.list_feedback()
-        render_dataframe(pd.DataFrame(feedback_rows), key="admin_feedback", height=330, hide_index=True)
+        feedback_rows = render_admin_rows(
+            loader=platform.list_feedback,
+            stage="admin_feedback_query",
+            key="admin_feedback",
+            height=330,
+        )
         if feedback_rows:
             selected = st.selectbox("选择反馈", feedback_rows, format_func=lambda row: f"#{row['id']} {row['username']} - {row['status']}", key="admin_feedback_row")
             new_status = st.selectbox("处理状态", ["未读", "已读", "已处理"], index=["未读", "已读", "已处理"].index(selected["status"]), key="admin_feedback_status")
